@@ -24,8 +24,8 @@
 
 ## Requirements
 
-- **minSdk:** 21
-- **compileSdk:** 34
+- **minSdk:** 28
+- **compileSdk:** 36
 - **Java:** 17
 - **Kotlin:** 1.9+
 
