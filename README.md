@@ -1,4 +1,4 @@
-# ahidoSdk - đồ ngon anh cất r mấy em
+# ahidoSdk - compose với cả xml all in one
 
 [![](https://jitpack.io/v/ahido388015/ahidoSdk.svg)](https://jitpack.io/#ahido388015/ahidoSdk)
 
