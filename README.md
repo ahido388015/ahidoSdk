@@ -20,7 +20,7 @@ dependencyResolutionManagement {
 `app/build.gradle.kts`
 ```kotlin
 dependencies {
-    implementation("com.github.ahido388015.ahidoSdk:ahidosdk:1.0.0")
+    implementation("com.github.ahido388015.ahidoSdk:ahidosdk:1.1")
 }
 ```
 
