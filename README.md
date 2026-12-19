@@ -20,7 +20,7 @@ dependencyResolutionManagement {
 `app/build.gradle.kts`
 ```kotlin
 dependencies {
-    implementation("com.github.ahido388015.ahidoSdk:ahidosdk:1.0.0")
+    implementation("com.github.ahido388015.ahidoSdk:ahidosdk:1.1")
 }
 ```
 
@@ -53,7 +53,9 @@ AhidoSdk.init(
         ),
         billingConfig = AhidoBilling.Config(
             enableBilling = true,
-            removeAdsProductIds = listOf("remove_ads_lifetime", "pro_monthly")
+            removeAdsProductIds = listOf("remove_ads_lifetime", "pro_monthly"),
+            consumableProductIds = listOf("coins_100"),
+            autoTrackEvents = true
         )
     )
 )
@@ -176,13 +178,18 @@ AhidoSdk.ads.appOpen.start(
 )
 ```
 
-## Billing
+## Billing & IAP Tracker
 
 ```kotlin
+AhidoSdk.billing.tracker.trackPaywallView("onboarding_paywall")
+
 lifecycleScope.launch {
     AhidoSdk.billing.purchaseEvents.collect { result ->
         when (result) {
-            is AhidoBilling.PurchaseResult.Success -> {}
+            is AhidoBilling.PurchaseResult.Success -> {
+                val isTrial = result.isTrial
+            }
+            is AhidoBilling.PurchaseResult.Pending -> {}
             is AhidoBilling.PurchaseResult.Cancelled -> {}
             is AhidoBilling.PurchaseResult.Error -> {}
         }
@@ -190,14 +197,28 @@ lifecycleScope.launch {
 }
 
 lifecycleScope.launch {
-    val inApp = AhidoSdk.billing.queryProductDetails(listOf("remove_ads_lifetime"), BillingClient.ProductType.INAPP)
-    inApp?.firstOrNull()?.let { AhidoSdk.billing.launchPurchaseFlow(this@MainActivity, it) }
+    val subs = AhidoSdk.billing.queryProductInfos(listOf("pro_monthly"), BillingClient.ProductType.SUBS)
+    subs?.firstOrNull()?.let { info ->
+        val price = info.formattedPrice
+        val hasTrial = info.hasFreeTrial
+        val trialPeriod = info.trialPeriod
+        AhidoSdk.billing.launchPurchaseFlow(
+            activity = this@MainActivity,
+            productDetails = info.productDetails,
+            offerToken = info.offerToken,
+            placement = "onboarding_paywall"
+        )
+    }
 
-    val subs = AhidoSdk.billing.queryProductDetails(listOf("pro_monthly"), BillingClient.ProductType.SUBS)
-    subs?.firstOrNull()?.let { AhidoSdk.billing.launchPurchaseFlow(this@MainActivity, it) }
+    val coins = AhidoSdk.billing.queryProductInfos(listOf("coins_100"), BillingClient.ProductType.INAPP)
+    coins?.firstOrNull()?.let { info ->
+        AhidoSdk.billing.launchPurchaseFlow(this@MainActivity, info.productDetails, placement = "shop")
+    }
 }
 
 AhidoSdk.billing.restorePurchases()
+val activeIds: StateFlow<Set<String>> = AhidoSdk.billing.activeProductIds
+val adsDisabled: StateFlow<Boolean> = AhidoSdk.isAdsDisabledFlow
 ```
 
 ## Tracking

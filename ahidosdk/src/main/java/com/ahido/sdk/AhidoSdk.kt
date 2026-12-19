@@ -13,12 +13,18 @@ import com.ahido.sdk.billing.AhidoBilling
 import com.ahido.sdk.tracking.AhidoTracker
 
 import com.ahido.sdk.util.AhidoPreferenceUtils
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 object AhidoSdk {
     private var isInitialized = false
     
     var isDebug: Boolean = false
         private set
+
+    private val _isAdsDisabledFlow = MutableStateFlow(false)
+    val isAdsDisabledFlow: StateFlow<Boolean> = _isAdsDisabledFlow.asStateFlow()
 
     var isAdsDisabled: Boolean = false
         private set
@@ -36,25 +42,17 @@ object AhidoSdk {
 
     val consent: AhidoConsentManager = AhidoConsentManager
 
-    /**
-     * Initializes AhidoSdk with context and optional custom configurations.
-     */
     private var isMobileAdsInitialized = false
 
-    /**
-     * Initializes Google Mobile Ads with test device configuration.
-     */
     @Synchronized
     fun initializeMobileAds(context: Context) {
         if (isMobileAdsInitialized) return
-        // Respect global ads configuration: never initialize when ads are disabled (e.g. purchased)
         if (!enableAds || isAdsDisabled) {
             android.util.Log.d("AhidoSdk", "Skipping Google Mobile Ads init: ads are disabled.")
             return
         }
         val appContext = context.applicationContext
-        
-        // Configure testDeviceIds to prevent loading real ads during debugging
+
         val requestConfiguration = com.google.android.gms.ads.RequestConfiguration.Builder()
             .setTestDeviceIds(ads.config.testDeviceIds)
             .build()
@@ -65,9 +63,6 @@ object AhidoSdk {
         android.util.Log.d("AhidoSdk", "Google Mobile Ads initialized successfully.")
     }
 
-    /**
-     * Initializes AhidoSdk with context and optional custom configurations.
-     */
     fun init(context: Context, config: SdkConfig) {
         if (isInitialized) return
         
@@ -76,19 +71,17 @@ object AhidoSdk {
         isDebug = config.isDebug
         enableAds = config.enableAds
         isAdsDisabled = AhidoPreferenceUtils.isAdsDisabled()
+        _isAdsDisabledFlow.value = isAdsDisabled
 
-        // Create Ads wrapper instance first
         ads = AhidoAds(config.adConfig)
 
-        // Initialize Google Mobile Ads only if enabled, ads are not disabled, and user consent is granted.
-        // The enableAds/isAdsDisabled gating is enforced inside initializeMobileAds().
         if (consent.canRequestAds(appContext)) {
             initializeMobileAds(appContext)
         } else {
             android.util.Log.d("AhidoSdk", "Delaying Google Mobile Ads initialization: UMP consent not yet granted.")
         }
 
-        // Automatically register activity lifecycle callbacks to handle PiP automatically
+        // Auto-hide active ads during Picture-in-Picture
         if (appContext is Application) {
             appContext.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
                 private val pipListeners = java.util.HashMap<Activity, Consumer<androidx.core.app.PictureInPictureModeChangedInfo>>()
@@ -119,37 +112,25 @@ object AhidoSdk {
             })
         }
 
-        // Initialize Analytics Tracker
         tracker = AhidoTracker(appContext, config.trackingConfig)
-
-        // Initialize Billing Client wrapper
         billing = AhidoBilling(appContext, config.billingConfig)
 
         isInitialized = true
     }
 
-    /**
-     * Disables ads (e.g., when a purchase is successful).
-     * Saves the preference to persist across app sessions.
-     */
     fun setAdsDisabled(disabled: Boolean) {
         isAdsDisabled = disabled
+        _isAdsDisabledFlow.value = disabled
         AhidoPreferenceUtils.setAdsDisabled(disabled)
         if (disabled && ::ads.isInitialized) {
             ads.hideAllActiveAds()
         }
     }
 
-    /**
-     * A helper to immediately disable all ads.
-     */
     fun disableAds() {
         setAdsDisabled(true)
     }
 
-    /**
-     * Releases billing and active resources.
-     */
     fun release() {
         if (isInitialized) {
             if (::ads.isInitialized) {
@@ -162,9 +143,6 @@ object AhidoSdk {
         }
     }
 
-    /**
-     * Overall configuration for the SDK.
-     */
     data class SdkConfig(
         val isDebug: Boolean = false,
         val enableAds: Boolean = true,

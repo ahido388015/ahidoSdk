@@ -52,24 +52,19 @@ dependencies {
     implementation(libs.androidx.lifecycle.process)
 
 
-    // Jetpack Compose
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
     implementation(libs.compose.ui.tooling.preview)
     implementation(libs.compose.material3)
 
-    // Ads SDK (Google Mobile Ads) - exposed as api because public SDK methods use AdSize, NativeAd, etc.
     api(libs.play.services.ads)
+    api(libs.play.billing)
 
-    // Tracking SDK (Firebase Analytics)
     implementation(libs.firebase.analytics)
     implementation(libs.appsflyer)
     implementation(libs.install.referrer)
     implementation(libs.facebook.core)
     implementation(libs.adjust.android)
-
-    // Billing SDK (Google Play Billing) - exposed as api because public SDK methods use ProductDetails, Purchase, BillingResult.
-    api(libs.play.billing)
 
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.1.5")

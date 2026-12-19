@@ -2,16 +2,25 @@ package com.ahido.sdk.billing
 
 import android.app.Activity
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
+import com.ahido.sdk.AhidoSdk
 import com.android.billingclient.api.*
 import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.*
+import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
-import com.ahido.sdk.AhidoSdk
 
-class AhidoBilling(context: Context, val config: Config) : PurchasesUpdatedListener {
+class AhidoBilling(context: Context, val config: Config) : PurchasesUpdatedListener, DefaultLifecycleObserver {
+
+    val tracker: AhidoIapTracker = AhidoIapTracker
 
     private var billingClient: BillingClient = BillingClient.newBuilder(context)
         .setListener(this)
@@ -21,47 +30,85 @@ class AhidoBilling(context: Context, val config: Config) : PurchasesUpdatedListe
                 .build()
         )
         .build()
+
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private val _purchaseEvents = MutableSharedFlow<PurchaseResult>(
-        replay = 1,
+        replay = 0,
         extraBufferCapacity = 64,
-        onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
     )
-    
-    /**
-     * Flow that emits purchase results (Success, Cancelled, Error).
-     */
     val purchaseEvents: SharedFlow<PurchaseResult> = _purchaseEvents.asSharedFlow()
 
-    private var isConnected = false
+    private val _isConnectedFlow = MutableStateFlow(false)
+    val isConnectedFlow: StateFlow<Boolean> = _isConnectedFlow.asStateFlow()
+
+    private val _activeProductIds = MutableStateFlow<Set<String>>(emptySet())
+    val activeProductIds: StateFlow<Set<String>> = _activeProductIds.asStateFlow()
+
+    private val isConnecting = AtomicBoolean(false)
     private var reconnectAttempts = 0
     private val maxReconnectAttempts = 5
+
+    private val productDetailsCache = ConcurrentHashMap<String, ProductDetails>()
+    private val trackedPurchaseTokens = Collections.synchronizedSet(mutableSetOf<String>())
+
+    @Volatile
+    private var lastLaunchContext: LaunchContext? = null
+
+    private data class LaunchContext(
+        val productId: String,
+        val offerToken: String?,
+        val placement: String
+    )
 
     init {
         if (config.enableBilling) {
             connectToBilling()
+            runOnMainThread {
+                ProcessLifecycleOwner.get().lifecycle.addObserver(this)
+            }
+        }
+    }
+
+    override fun onStart(owner: LifecycleOwner) {
+        if (config.enableBilling) {
+            restorePurchases()
+        }
+    }
+
+    private fun runOnMainThread(action: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            action()
+        } else {
+            mainHandler.post(action)
         }
     }
 
     private fun connectToBilling() {
         if (!config.enableBilling) return
+        if (_isConnectedFlow.value && billingClient.isReady) return
+        if (!isConnecting.compareAndSet(false, true)) return
+
         billingClient.startConnection(object : BillingClientStateListener {
             override fun onBillingSetupFinished(billingResult: BillingResult) {
+                isConnecting.set(false)
                 if (billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
-                    isConnected = true
-                    reconnectAttempts = 0 // Reset reconnect counter on successful connection
-                    Log.d("AhidoBilling", "Billing Service connected successfully.")
-                    // Automatically restore purchases to verify "Remove Ads" status
+                    _isConnectedFlow.value = true
+                    reconnectAttempts = 0
+                    Log.d(TAG, "Billing Service connected successfully.")
                     restorePurchases()
                 } else {
-                    Log.e("AhidoBilling", "Billing setup failed: ${billingResult.debugMessage}")
+                    _isConnectedFlow.value = false
+                    Log.e(TAG, "Billing setup failed: ${billingResult.debugMessage}")
                 }
             }
 
             override fun onBillingServiceDisconnected() {
-                isConnected = false
-                Log.w("AhidoBilling", "Billing Service disconnected. Attempting to reconnect...")
+                isConnecting.set(false)
+                _isConnectedFlow.value = false
+                Log.w(TAG, "Billing Service disconnected. Attempting to reconnect...")
                 retryConnectionWithBackoff()
             }
         })
@@ -70,56 +117,82 @@ class AhidoBilling(context: Context, val config: Config) : PurchasesUpdatedListe
     private fun retryConnectionWithBackoff() {
         if (!config.enableBilling) return
         if (reconnectAttempts < maxReconnectAttempts) {
-            val delayMs = java.lang.Math.pow(2.0, reconnectAttempts.toDouble()).toLong() * 1000L
+            val delayMs = (1L shl reconnectAttempts) * 1000L
             reconnectAttempts++
             scope.launch {
                 delay(delayMs)
-                Log.d("AhidoBilling", "Retrying billing service connection (Attempt $reconnectAttempts)...")
+                Log.d(TAG, "Retrying billing service connection (Attempt $reconnectAttempts)...")
                 connectToBilling()
             }
         } else {
-            Log.e("AhidoBilling", "Max billing service reconnection attempts reached.")
+            Log.e(TAG, "Max billing service reconnection attempts reached.")
         }
     }
 
-    /**
-     * Queries Google Play for all active purchases and subscriptions.
-     * Automatically syncs the Ads-Disabled state based on whether any active purchase/subscription
-     * matches the configured [Config.removeAdsProductIds].
-     *
-     * Only updates the persisted state when both INAPP and SUBS queries succeed so transient
-     * billing errors never accidentally re-enable ads for paying users.
-     */
-    fun restorePurchases() {
-        if (!isConnected) return
+    suspend fun ensureConnected(timeoutMs: Long = 5_000L): Boolean {
+        if (!config.enableBilling) return false
+        if (_isConnectedFlow.value && billingClient.isReady) return true
+        connectToBilling()
+        return withTimeoutOrNull(timeoutMs) {
+            _isConnectedFlow.first { it }
+        } ?: false
+    }
 
-        val removeAdsIds = config.removeAdsProductIds
-        if (removeAdsIds.isEmpty()) return
+    /** Syncs active purchases, finalizes pending ack/consume, and updates Remove Ads state. */
+    fun restorePurchases(onComplete: ((activeIds: Set<String>?) -> Unit)? = null) {
+        if (!config.enableBilling) {
+            onComplete?.invoke(null)
+            return
+        }
 
         scope.launch {
+            if (!ensureConnected()) {
+                onComplete?.invoke(null)
+                return@launch
+            }
+
             val inAppPurchases = queryPurchasesByType(BillingClient.ProductType.INAPP)
             val subsPurchases = queryPurchasesByType(BillingClient.ProductType.SUBS)
 
-            // Only sync state if both queries succeeded to avoid false resets on transient errors.
             if (inAppPurchases == null || subsPurchases == null) {
-                Log.w("AhidoBilling", "Skipping ads state sync: failed to query active purchases.")
+                Log.w(TAG, "Skipping ads state sync: failed to query active purchases.")
+                onComplete?.invoke(null)
                 return@launch
             }
 
             val allActive = (inAppPurchases + subsPurchases).filter {
                 it.purchaseState == Purchase.PurchaseState.PURCHASED
             }
-            val hasRemoveAds = allActive.any { purchase ->
-                purchase.products.any { productId -> removeAdsIds.contains(productId) }
+
+            for (purchase in allActive) {
+                val isConsumable = purchase.products.any { config.consumableProductIds.contains(it) }
+                if (isConsumable) {
+                    consumePurchase(purchase.purchaseToken)
+                } else if (!purchase.isAcknowledged) {
+                    acknowledgePurchaseAsync(
+                        AcknowledgePurchaseParams.newBuilder()
+                            .setPurchaseToken(purchase.purchaseToken)
+                            .build()
+                    )
+                }
             }
 
-            if (hasRemoveAds) {
-                Log.d("AhidoBilling", "Active 'Remove Ads' entitlement found. Disabling ads.")
-                AhidoSdk.setAdsDisabled(true)
-            } else if (AhidoSdk.isAdsDisabled) {
-                Log.d("AhidoBilling", "No active 'Remove Ads' entitlement found (expired/refunded). Re-enabling ads.")
-                AhidoSdk.setAdsDisabled(false)
+            val activeIds = allActive.flatMap { it.products }.toSet()
+            _activeProductIds.value = activeIds
+
+            val removeAdsIds = config.removeAdsProductIds
+            if (removeAdsIds.isNotEmpty()) {
+                val hasRemoveAds = activeIds.any { removeAdsIds.contains(it) }
+                if (hasRemoveAds) {
+                    Log.d(TAG, "Active 'Remove Ads' entitlement found. Disabling ads.")
+                    AhidoSdk.setAdsDisabled(true)
+                } else if (AhidoSdk.isAdsDisabled) {
+                    Log.d(TAG, "No active 'Remove Ads' entitlement found (expired/refunded). Re-enabling ads.")
+                    AhidoSdk.setAdsDisabled(false)
+                }
             }
+
+            onComplete?.invoke(activeIds)
         }
     }
 
@@ -133,71 +206,76 @@ class AhidoBilling(context: Context, val config: Config) : PurchasesUpdatedListe
                 if (billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
                     continuation.resume(purchasesList)
                 } else {
-                    Log.e("AhidoBilling", "Failed to query $productType purchases: ${billingResult.debugMessage}")
+                    Log.e(TAG, "Failed to query $productType purchases: ${billingResult.debugMessage}")
                     continuation.resume(null)
                 }
             }
         }
 
-    /**
-     * Queries product details (Subscriptions or In-app Products).
-     */
     suspend fun queryProductDetails(
         productIds: List<String>,
         productType: String = BillingClient.ProductType.INAPP
-    ): List<ProductDetails>? = suspendCancellableCoroutine { continuation ->
-        if (!isConnected) {
-            continuation.resume(null)
-            return@suspendCancellableCoroutine
-        }
+    ): List<ProductDetails>? {
+        if (productIds.isEmpty()) return emptyList()
+        if (!ensureConnected()) return null
 
-        val productList = productIds.map { productId ->
-            QueryProductDetailsParams.Product.newBuilder()
-                .setProductId(productId)
-                .setProductType(productType)
+        return suspendCancellableCoroutine { continuation ->
+            val productList = productIds.map { productId ->
+                QueryProductDetailsParams.Product.newBuilder()
+                    .setProductId(productId)
+                    .setProductType(productType)
+                    .build()
+            }
+
+            val params = QueryProductDetailsParams.newBuilder()
+                .setProductList(productList)
                 .build()
-        }
 
-        val params = QueryProductDetailsParams.newBuilder()
-            .setProductList(productList)
-            .build()
-
-        billingClient.queryProductDetailsAsync(params) { billingResult, productDetailsResult ->
-            if (!continuation.isActive) return@queryProductDetailsAsync
-            if (billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
-                continuation.resume(productDetailsResult.productDetailsList)
-            } else {
-                Log.e("AhidoBilling", "Failed to query products: ${billingResult.debugMessage}")
-                continuation.resume(null)
+            billingClient.queryProductDetailsAsync(params) { billingResult, productDetailsResult ->
+                if (!continuation.isActive) return@queryProductDetailsAsync
+                if (billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
+                    val list = productDetailsResult.productDetailsList
+                    list.forEach { productDetailsCache[it.productId] = it }
+                    continuation.resume(list)
+                } else {
+                    Log.e(TAG, "Failed to query products: ${billingResult.debugMessage}")
+                    continuation.resume(null)
+                }
             }
         }
     }
 
-    /**
-     * Launches the Google Play billing purchase flow for both INAPP products and SUBS.
-     *
-     * @param activity The current Activity.
-     * @param productDetails ProductDetails returned by [queryProductDetails].
-     * @param offerToken Optional offer token for [BillingClient.ProductType.SUBS].
-     *   If null for a subscription, the SDK automatically uses the first available offer token.
-     */
+    suspend fun queryProductInfos(
+        productIds: List<String>,
+        productType: String = BillingClient.ProductType.INAPP
+    ): List<AhidoProductInfo>? {
+        return queryProductDetails(productIds, productType)?.map { it.toAhidoProductInfo() }
+    }
+
+    /** Launches INAPP or SUBS purchase flow (supports upgrade/downgrade via [oldPurchaseToken]). */
     fun launchPurchaseFlow(
         activity: Activity,
         productDetails: ProductDetails,
-        offerToken: String? = null
+        offerToken: String? = null,
+        placement: String = "default",
+        oldPurchaseToken: String? = null,
+        replacementMode: Int = BillingFlowParams.SubscriptionUpdateParams.ReplacementMode.WITH_TIME_PRORATION
     ): BillingResult {
-        if (!isConnected) {
+        if (!_isConnectedFlow.value || !billingClient.isReady) {
             return BillingResult.newBuilder()
                 .setResponseCode(BillingClient.BillingResponseCode.SERVICE_DISCONNECTED)
                 .setDebugMessage("Billing client is not connected.")
                 .build()
         }
 
+        productDetailsCache[productDetails.productId] = productDetails
+
         val productParamsBuilder = BillingFlowParams.ProductDetailsParams.newBuilder()
             .setProductDetails(productDetails)
 
+        var resolvedOfferToken: String? = null
         if (productDetails.productType == BillingClient.ProductType.SUBS) {
-            val resolvedOfferToken = offerToken
+            resolvedOfferToken = offerToken
                 ?: productDetails.subscriptionOfferDetails?.firstOrNull()?.offerToken
             if (resolvedOfferToken.isNullOrEmpty()) {
                 return BillingResult.newBuilder()
@@ -208,48 +286,117 @@ class AhidoBilling(context: Context, val config: Config) : PurchasesUpdatedListe
             productParamsBuilder.setOfferToken(resolvedOfferToken)
         }
 
-        val billingFlowParams = BillingFlowParams.newBuilder()
-            .setProductDetailsParamsList(listOf(productParamsBuilder.build()))
-            .build()
+        lastLaunchContext = LaunchContext(
+            productId = productDetails.productId,
+            offerToken = resolvedOfferToken,
+            placement = placement
+        )
 
-        return billingClient.launchBillingFlow(activity, billingFlowParams)
+        if (config.autoTrackEvents) {
+            AhidoIapTracker.trackIapClick(productDetails, placement, resolvedOfferToken)
+        }
+
+        val flowParamsBuilder = BillingFlowParams.newBuilder()
+            .setProductDetailsParamsList(listOf(productParamsBuilder.build()))
+
+        if (!oldPurchaseToken.isNullOrEmpty()) {
+            val updateParams = BillingFlowParams.SubscriptionUpdateParams.newBuilder()
+                .setOldPurchaseToken(oldPurchaseToken)
+                .setSubscriptionReplacementMode(replacementMode)
+                .build()
+            flowParamsBuilder.setSubscriptionUpdateParams(updateParams)
+        }
+
+        return billingClient.launchBillingFlow(activity, flowParamsBuilder.build())
     }
 
     override fun onPurchasesUpdated(billingResult: BillingResult, purchases: List<Purchase>?) {
+        val ctx = lastLaunchContext
         scope.launch {
-            if (billingResult.responseCode == BillingClient.BillingResponseCode.OK && purchases != null) {
-                for (purchase in purchases) {
-                    handlePurchase(purchase)
+            when (billingResult.responseCode) {
+                BillingClient.BillingResponseCode.OK -> {
+                    if (purchases != null) {
+                        for (purchase in purchases) {
+                            handlePurchase(purchase, ctx)
+                        }
+                    }
                 }
-            } else if (billingResult.responseCode == BillingClient.BillingResponseCode.USER_CANCELED) {
-                _purchaseEvents.emit(PurchaseResult.Cancelled)
-            } else {
-                _purchaseEvents.emit(PurchaseResult.Error(billingResult.responseCode, billingResult.debugMessage))
+                BillingClient.BillingResponseCode.USER_CANCELED -> {
+                    if (config.autoTrackEvents) {
+                        AhidoIapTracker.trackIapCancel(ctx?.productId, ctx?.placement)
+                    }
+                    _purchaseEvents.emit(PurchaseResult.Cancelled)
+                }
+                else -> {
+                    if (config.autoTrackEvents) {
+                        AhidoIapTracker.trackIapFailed(
+                            productId = ctx?.productId,
+                            responseCode = billingResult.responseCode,
+                            debugMessage = billingResult.debugMessage,
+                            placement = ctx?.placement
+                        )
+                    }
+                    _purchaseEvents.emit(
+                        PurchaseResult.Error(billingResult.responseCode, billingResult.debugMessage)
+                    )
+                }
             }
         }
     }
 
-    private suspend fun handlePurchase(purchase: Purchase) {
-        if (purchase.purchaseState == Purchase.PurchaseState.PURCHASED) {
-            // Must acknowledge the purchase within 3 days, otherwise Google will refund the transaction.
-            if (!purchase.isAcknowledged) {
-                val acknowledgePurchaseParams = AcknowledgePurchaseParams.newBuilder()
-                    .setPurchaseToken(purchase.purchaseToken)
-                    .build()
-
-                val result = acknowledgePurchaseAsync(acknowledgePurchaseParams)
-                
-                if (result.responseCode == BillingClient.BillingResponseCode.OK) {
-                    Log.d("AhidoBilling", "Purchase acknowledged successfully: ${purchase.orderId}")
-                    checkAndDisableAdsForPurchase(purchase)
-                    _purchaseEvents.emit(PurchaseResult.Success(purchase))
-                } else {
-                    Log.e("AhidoBilling", "Failed to acknowledge purchase: ${result.debugMessage}")
-                    _purchaseEvents.emit(PurchaseResult.Error(result.responseCode, result.debugMessage))
+    private suspend fun handlePurchase(purchase: Purchase, launchContext: LaunchContext?) {
+        when (purchase.purchaseState) {
+            Purchase.PurchaseState.PENDING -> {
+                Log.d(TAG, "Purchase is pending: ${purchase.products}")
+                _purchaseEvents.emit(PurchaseResult.Pending(purchase))
+            }
+            Purchase.PurchaseState.PURCHASED -> {
+                val isConsumable = purchase.products.any { config.consumableProductIds.contains(it) }
+                val finalizeResult: BillingResult? = when {
+                    isConsumable -> consumePurchase(purchase.purchaseToken)
+                    !purchase.isAcknowledged -> acknowledgePurchaseAsync(
+                        AcknowledgePurchaseParams.newBuilder()
+                            .setPurchaseToken(purchase.purchaseToken)
+                            .build()
+                    )
+                    else -> null
                 }
-            } else {
-                checkAndDisableAdsForPurchase(purchase)
-                _purchaseEvents.emit(PurchaseResult.Success(purchase))
+
+                if (finalizeResult != null && finalizeResult.responseCode != BillingClient.BillingResponseCode.OK) {
+                    Log.e(TAG, "Failed to finalize purchase: ${finalizeResult.debugMessage}")
+                    if (config.autoTrackEvents) {
+                        AhidoIapTracker.trackIapFailed(
+                            productId = purchase.products.firstOrNull(),
+                            responseCode = finalizeResult.responseCode,
+                            debugMessage = finalizeResult.debugMessage,
+                            placement = launchContext?.placement
+                        )
+                    }
+                    _purchaseEvents.emit(
+                        PurchaseResult.Error(finalizeResult.responseCode, finalizeResult.debugMessage)
+                    )
+                    return
+                }
+
+                if (!isConsumable) {
+                    _activeProductIds.value = _activeProductIds.value + purchase.products
+                    checkAndDisableAdsForPurchase(purchase)
+                }
+
+                val productId = purchase.products.firstOrNull()
+                val offerToken = if (launchContext?.productId == productId) launchContext?.offerToken else null
+                val productInfo = productId?.let { productDetailsCache[it]?.toAhidoProductInfo(offerToken) }
+                val isTrial = productInfo?.hasFreeTrial == true
+
+                if (config.autoTrackEvents && trackedPurchaseTokens.add(purchase.purchaseToken)) {
+                    val placement = if (launchContext?.productId == productId) launchContext?.placement else null
+                    AhidoIapTracker.trackPurchaseSuccess(purchase, productInfo, placement)
+                }
+
+                _purchaseEvents.emit(PurchaseResult.Success(purchase, isTrial = isTrial))
+            }
+            else -> {
+                Log.d(TAG, "Ignoring purchase with unspecified state: ${purchase.purchaseState}")
             }
         }
     }
@@ -257,8 +404,27 @@ class AhidoBilling(context: Context, val config: Config) : PurchasesUpdatedListe
     private fun checkAndDisableAdsForPurchase(purchase: Purchase) {
         val removeAdsIds = config.removeAdsProductIds
         if (removeAdsIds.isNotEmpty() && purchase.products.any { removeAdsIds.contains(it) }) {
-            Log.d("AhidoBilling", "Purchased 'Remove Ads' product. Disabling ads automatically.")
+            Log.d(TAG, "Purchased 'Remove Ads' product. Disabling ads automatically.")
             AhidoSdk.setAdsDisabled(true)
+        }
+    }
+
+    suspend fun consumePurchase(purchaseToken: String): BillingResult {
+        if (!ensureConnected()) {
+            return BillingResult.newBuilder()
+                .setResponseCode(BillingClient.BillingResponseCode.SERVICE_DISCONNECTED)
+                .setDebugMessage("Billing client is not connected.")
+                .build()
+        }
+        val params = ConsumeParams.newBuilder()
+            .setPurchaseToken(purchaseToken)
+            .build()
+        return suspendCancellableCoroutine { continuation ->
+            billingClient.consumeAsync(params) { billingResult, _ ->
+                if (continuation.isActive) {
+                    continuation.resume(billingResult)
+                }
+            }
         }
     }
 
@@ -271,12 +437,8 @@ class AhidoBilling(context: Context, val config: Config) : PurchasesUpdatedListe
             }
         }
 
-    /**
-     * Queries Google Play for all currently active purchases and subscriptions.
-     * Returns a list of active Purchase objects, or null if both queries fail or client is disconnected.
-     */
     suspend fun queryActivePurchases(): List<Purchase>? {
-        if (!isConnected) return null
+        if (!ensureConnected()) return null
 
         val inAppResult = queryPurchasesByType(BillingClient.ProductType.INAPP)
         val subsResult = queryPurchasesByType(BillingClient.ProductType.SUBS)
@@ -294,24 +456,34 @@ class AhidoBilling(context: Context, val config: Config) : PurchasesUpdatedListe
         return activePurchases
     }
 
-    /**
-     * Releases billing resources.
-     */
+    fun isProductActive(productId: String): Boolean = _activeProductIds.value.contains(productId)
+
     fun release() {
+        runOnMainThread {
+            ProcessLifecycleOwner.get().lifecycle.removeObserver(this)
+        }
         if (billingClient.isReady) {
             billingClient.endConnection()
         }
+        _isConnectedFlow.value = false
         scope.cancel()
     }
 
     sealed interface PurchaseResult {
-        data class Success(val purchase: Purchase) : PurchaseResult
+        data class Success(val purchase: Purchase, val isTrial: Boolean = false) : PurchaseResult
+        data class Pending(val purchase: Purchase) : PurchaseResult
         object Cancelled : PurchaseResult
         data class Error(val code: Int, val message: String) : PurchaseResult
     }
 
     data class Config(
         val enableBilling: Boolean = true,
-        val removeAdsProductIds: List<String> = emptyList()
+        val removeAdsProductIds: List<String> = emptyList(),
+        val consumableProductIds: List<String> = emptyList(),
+        val autoTrackEvents: Boolean = true
     )
+
+    companion object {
+        private const val TAG = "AhidoBilling"
+    }
 }

@@ -16,3 +16,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "ahidoSdk"
 include(":ahidosdk")
+include(":app")

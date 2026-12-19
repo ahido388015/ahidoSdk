@@ -49,7 +49,6 @@ class AhidoNativeAdView : FrameLayout {
         if (AhidoSdk.isAdsDisabled) {
             this.visibility = GONE
         }
-        // Inflate the layout and determine if it's already a NativeAdView or needs a wrapper
         val inflatedView = LayoutInflater.from(context).inflate(layoutResId, this, false)
         val adView: NativeAdView
         if (inflatedView is NativeAdView) {
@@ -77,30 +76,14 @@ class AhidoNativeAdView : FrameLayout {
     private var isAdLoaded = false
     private var isPiPHidden = false
     private var currentNativeAd: NativeAd? = null
-    /**
-     * True when the SDK loaded the current ad on behalf of this view (via [loadAndShowAd]
-     * or [loadAndShowAd2F]). In that case, the SDK owns the ad lifecycle and must destroy it
-     * when the view is detached. False when the dev supplied the ad via [setNativeAd] —
-     * the dev keeps full control of the ad's lifecycle (typical for lists / ViewModels).
-     */
+    // True when loaded via loadAndShowAd* (SDK destroys on detach); false for external setNativeAd().
     private var ownsCurrentAd = false
 
-    /**
-     * Binds an externally loaded NativeAd object to the view.
-     *
-     * The dev keeps full control of the ad's lifecycle: the SDK will NOT call
-     * [NativeAd.destroy] on this ad when the view is detached. Use this when the ad is shared
-     * across multiple views or held in a ViewModel (typical for lists like LazyColumn /
-     * RecyclerView, or for cross-screen preloading).
-     */
+    /** Binds an externally managed NativeAd; caller retains destroy() ownership. */
     fun setNativeAd(nativeAd: NativeAd) {
         bindNativeAd(nativeAd, owned = false)
     }
 
-    /**
-     * Internal binding used by [loadAndShowAd] / [loadAndShowAd2F]. The SDK owns the ad and
-     * will destroy it when the view detaches.
-     */
     internal fun bindNativeAd(nativeAd: NativeAd, owned: Boolean) {
         if (AhidoSdk.isAdsDisabled) {
             this.visibility = GONE
@@ -111,7 +94,6 @@ class AhidoNativeAdView : FrameLayout {
             return
         }
 
-        // Only destroy the previous ad if the SDK owned it. External ads belong to the caller.
         if (currentNativeAd != nativeAd && ownsCurrentAd) {
             currentNativeAd?.destroy()
         }
@@ -146,13 +128,6 @@ class AhidoNativeAdView : FrameLayout {
         }
     }
 
-    /**
-     * Asynchronously loads a Native Ad and displays it inside this view.
-     * Uses the layout specified via app:layout_native or the SDK default.
-     *
-     * @param adUnitId The AdMob Ad Unit ID.
-     * @param onComplete Optional callback executed when loading completes.
-     */
     fun loadAndShowAd(adUnitId: String, onComplete: ((success: Boolean) -> Unit)? = null) {
         if (AhidoSdk.isAdsDisabled) {
             this.visibility = GONE
@@ -163,7 +138,6 @@ class AhidoNativeAdView : FrameLayout {
         scope.launch {
             val nativeAd = AhidoSdk.ads.loadNativeAd(context, adUnitId)
             val activity = context.findActivity()
-            // Make sure the activity is still alive before showing the ad or executing the callback
             if (activity == null || activity.isActivityAlive()) {
                 if (nativeAd != null) {
                     bindNativeAd(nativeAd, owned = true)
@@ -175,14 +149,6 @@ class AhidoNativeAdView : FrameLayout {
         }
     }
 
-    /**
-     * Asynchronously loads a Native Ad using a 2-floor waterfall and displays it inside this view.
-     * Uses the layout specified via app:layout_native or the SDK default.
-     *
-     * @param highAdUnitId High priority Ad Unit ID.
-     * @param lowAdUnitId Low priority Ad Unit ID.
-     * @param onComplete Optional callback executed when loading completes.
-     */
     fun loadAndShowAd2F(highAdUnitId: String, lowAdUnitId: String, onComplete: ((success: Boolean) -> Unit)? = null) {
         if (AhidoSdk.isAdsDisabled) {
             this.visibility = GONE
@@ -193,7 +159,6 @@ class AhidoNativeAdView : FrameLayout {
         scope.launch {
             val nativeAd = AhidoSdk.ads.loadNativeAd2F(context, highAdUnitId, lowAdUnitId)
             val activity = context.findActivity()
-            // Make sure the activity is still alive before showing the ad or executing the callback
             if (activity == null || activity.isActivityAlive()) {
                 if (nativeAd != null) {
                     bindNativeAd(nativeAd, owned = true)
@@ -217,8 +182,6 @@ class AhidoNativeAdView : FrameLayout {
         if (!isInEditMode) {
             AhidoSdk.ads.unregisterNativeAdView(this)
         }
-        // Only destroy when the SDK owns the ad. External ads stay alive — the dev manages them
-        // (e.g. across LazyColumn / RecyclerView item recycling, or shared across screens).
         if (ownsCurrentAd) {
             currentNativeAd?.destroy()
         }
@@ -228,24 +191,14 @@ class AhidoNativeAdView : FrameLayout {
     }
 }
 
-/**
- * Safely check if the activity is alive.
- */
 fun Activity.isActivityAlive(): Boolean {
     return !this.isFinishing && !this.isDestroyed
 }
 
-/**
- * Shared SDK-level fallback scope, used only when the hosting context is not a LifecycleOwner.
- * Tied to the application lifetime rather than created ad-hoc on every call.
- */
 internal val ahidoFallbackScope: CoroutineScope by lazy {
     CoroutineScope(Dispatchers.Main + SupervisorJob())
 }
 
-/**
- * Safely retrieve the coroutine scope associated with the hosting lifecycle.
- */
 fun Context.getLifecycleScope(): CoroutineScope {
     val activity = this.findActivity()
     if (activity is androidx.lifecycle.LifecycleOwner) {

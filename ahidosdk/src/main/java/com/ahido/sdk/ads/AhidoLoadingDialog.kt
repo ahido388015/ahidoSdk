@@ -17,32 +17,17 @@ import android.widget.TextView
 import androidx.annotation.ColorInt
 import androidx.annotation.LayoutRes
 
-/**
- * Customization for the fullscreen loading dialog shown by `loadAndShow*` ad APIs.
- *
- * Three levels of customization, in order of priority:
- *  1. [customDialog] — full override. Provide your own ready-to-show Dialog. SDK only calls show()/dismiss().
- *  2. [customLayoutResId] — provide a layout resource. SDK inflates it and shows it fullscreen.
- *     SDK does not look up any specific IDs in your layout, so you fully control the visuals.
- *  3. Style fields ([backgroundColor], [progressColor], [textColor], [text]) — used when neither
- *     [customDialog] nor [customLayoutResId] is set. SDK builds a minimal centered ProgressBar +
- *     TextView fullscreen overlay using these values.
- */
+/** Priority: [customDialog] > [customLayoutResId] > default style fields. */
 data class AhidoLoadingDialogConfig(
     @ColorInt val backgroundColor: Int = Color.WHITE,
-    @ColorInt val progressColor: Int? = 0xFFFFC107.toInt(), // amber yellow, matches ad attribution badge
+    @ColorInt val progressColor: Int? = 0xFFFFC107.toInt(),
     @ColorInt val textColor: Int = Color.BLACK,
-    val text: String? = "Loading ad...",                    // null hides the text
+    val text: String? = "Loading ad...",
     @LayoutRes val customLayoutResId: Int? = null,
     val customDialog: ((Activity) -> Dialog)? = null,
 )
 
-/**
- * Builds a fullscreen loading dialog according to the supplied [config].
- * Internal helper used by `loadAndShowInterstitial2F` / `loadAndShowRewarded2F`.
- */
 internal fun buildLoadingDialog(activity: Activity, config: AhidoLoadingDialogConfig): Dialog {
-    // Level 1 — full override
     config.customDialog?.let { return it(activity) }
 
     val dialog = Dialog(activity)
@@ -51,10 +36,8 @@ internal fun buildLoadingDialog(activity: Activity, config: AhidoLoadingDialogCo
     dialog.setCanceledOnTouchOutside(false)
 
     if (config.customLayoutResId != null) {
-        // Level 2 — custom layout, dev controls the entire content
         dialog.setContentView(config.customLayoutResId)
     } else {
-        // Level 3 — default programmatic layout with style fields
         dialog.setContentView(buildDefaultLoadingView(activity, config))
     }
 
@@ -64,7 +47,7 @@ internal fun buildLoadingDialog(activity: Activity, config: AhidoLoadingDialogCo
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT
         )
-        setDimAmount(0f) // we control dimming via backgroundColor of the root view
+        setDimAmount(0f)
         addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
     }
     return dialog
