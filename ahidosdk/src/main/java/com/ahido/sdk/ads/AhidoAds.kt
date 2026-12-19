@@ -5,12 +5,8 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.ViewGroup
-import android.widget.LinearLayout
-import android.widget.ProgressBar
-import android.widget.TextView
 import com.google.android.gms.ads.AdRequest
 import com.google.android.gms.ads.AdSize
 import com.google.android.gms.ads.AdView
@@ -32,13 +28,7 @@ import kotlin.coroutines.resume
 
 class AhidoAds(val config: Config) {
 
-    /**
-     * Auto-managed App Open ad helper. Call [AhidoAppOpenAdManager.start] from your Application
-     * class once to enable automatic show-on-foreground behavior.
-     */
     val appOpen: AhidoAppOpenAdManager = AhidoAppOpenAdManager()
-
-
 
     private val activeNativeAdViews = java.util.Collections.synchronizedSet(
         java.util.Collections.newSetFromMap(java.util.WeakHashMap<AhidoNativeAdView, Boolean>())
@@ -62,45 +52,32 @@ class AhidoAds(val config: Config) {
         }
     }
 
-    // ---------- Full-screen ad cooldown (Interstitial + App Open) ----------
-
     @Volatile
     private var lastFullScreenShownAt: Long = 0L
 
     @Volatile
     private var fullScreenAdCooldownMs: Long = config.fullScreenAdCooldownMs
 
-    /**
-     * Updates the cooldown (in ms) between two full-screen ads (Interstitial + App Open).
-     * Set to 0 to disable. Defaults to [Config.fullScreenAdCooldownMs] (30s).
-     */
     fun setFullScreenAdCooldownMs(ms: Long) {
         fullScreenAdCooldownMs = ms.coerceAtLeast(0L)
     }
 
-    /** Current full-screen ad cooldown in ms. */
     fun getFullScreenAdCooldownMs(): Long = fullScreenAdCooldownMs
 
-    /** Resets the cooldown timer immediately so the next full-screen ad can show. */
     fun resetFullScreenAdCooldown() {
         lastFullScreenShownAt = 0L
     }
 
-    /** True when enough time has passed since the last full-screen ad to show another. */
     internal fun canShowFullScreenAd(): Boolean {
         if (fullScreenAdCooldownMs <= 0L) return true
         return System.currentTimeMillis() - lastFullScreenShownAt >= fullScreenAdCooldownMs
     }
 
-    /** Marks "now" as the last full-screen ad show time. Called by show paths after `ad.show(...)`. */
     internal fun markFullScreenAdShown() {
         lastFullScreenShownAt = System.currentTimeMillis()
     }
 
-    /**
-     * Hides and destroys all active ads immediately (e.g. when removing ads on purchase).
-     * Safe to call from any thread — view updates are dispatched to the main thread.
-     */
+    /** Hides and destroys all active ads on the main thread. */
     fun hideAllActiveAds() {
         AhidoAdPool.clearAll()
         runOnMainThread {
@@ -147,7 +124,6 @@ class AhidoAds(val config: Config) {
     fun onPictureInPictureModeChanged(activity: Activity, isInPictureInPictureMode: Boolean) {
         Log.d("AhidoAds", "Activity ${activity.javaClass.simpleName} Picture-in-Picture mode changed: isInPictureInPictureMode = $isInPictureInPictureMode")
 
-        // Collapse or restore only native ad views belonging to this activity
         synchronized(activeNativeAdViews) {
             for (view in activeNativeAdViews) {
                 if (view.context.findActivity() == activity) {
@@ -156,7 +132,6 @@ class AhidoAds(val config: Config) {
             }
         }
 
-        // Collapse or restore only banner containers belonging to this activity
         synchronized(activeBannerContainers) {
             for ((container, wasHiddenByPiP) in activeBannerContainers.entries) {
                 if (container.context.findActivity() == activity) {
@@ -195,12 +170,9 @@ class AhidoAds(val config: Config) {
 
                 override fun onAdLoaded(interstitialAd: InterstitialAd) {
                     AhidoAdPool.putAd(AdType.INTERSTITIAL, adUnitId, interstitialAd)
-                    
-                    // Automatically attach ad revenue tracking listener
                     interstitialAd.setOnPaidEventListener { adValue ->
-                        AhidoLogEventManager.logPaidAdImpression(context, adValue, adUnitId, "Interstitial")
+                        AhidoLogEventManager.logPaidAdImpression(context, adValue, adUnitId, "Interstitial", interstitialAd.responseInfo)
                     }
-                    
                     Log.d("AhidoAds", "Interstitial loaded successfully")
                     if (continuation.isActive) {
                         continuation.resume(true)
@@ -210,11 +182,6 @@ class AhidoAds(val config: Config) {
         }
     }
 
-    /**
-     * Loads an Interstitial Ad with a 2-floor priority waterfall.
-     * Tries high priority first, falls back to low priority if it fails.
-     * Returns true if successfully loaded on either floor, false otherwise.
-     */
     suspend fun loadInterstitial2F(context: Context, highAdUnitId: String, lowAdUnitId: String): Boolean {
         var loaded = loadInterstitial(context, highAdUnitId)
         if (!loaded) {
@@ -224,9 +191,6 @@ class AhidoAds(val config: Config) {
         return loaded
     }
 
-    /**
-     * Shows the Interstitial Ad if it has been loaded previously.
-     */
     fun showInterstitial(activity: Activity, adUnitId: String, onAdDismissed: (() -> Unit)? = null) {
         if (AhidoSdk.isAdsDisabled || activity.isActivityInPiP()) {
             Log.d("AhidoAds", "Ads are disabled or activity is in PiP mode. Skipping showInterstitial.")
@@ -242,10 +206,9 @@ class AhidoAds(val config: Config) {
         if (ad != null) {
             ad.fullScreenContentCallback = object : com.google.android.gms.ads.FullScreenContentCallback() {
                 override fun onAdClicked() {
-                    // Track click event automatically
                     AhidoLogEventManager.logClickAdsEvent(ad.adUnitId)
                 }
-                
+
                 override fun onAdDismissedFullScreenContent() {
                     onAdDismissed?.invoke()
                 }
@@ -262,10 +225,6 @@ class AhidoAds(val config: Config) {
         }
     }
 
-    /**
-     * Shows an already-retrieved Interstitial Ad directly. Used by the 2-floor waterfall
-     * fallback path where the ad was obtained via [AhidoAdPool.getAnyAd] rather than by ID.
-     */
     private fun showInterstitialDirect(activity: Activity, ad: InterstitialAd, onAdDismissed: (() -> Unit)? = null) {
         if (AhidoSdk.isAdsDisabled || activity.isActivityInPiP()) {
             Log.d("AhidoAds", "Ads are disabled or activity is in PiP mode. Skipping showInterstitial.")
@@ -294,9 +253,6 @@ class AhidoAds(val config: Config) {
         markFullScreenAdShown()
     }
 
-    /**
-     * Shows the Interstitial Ad from a 2-floor waterfall by checking either the high or low floor cache.
-     */
     fun showInterstitial2F(activity: Activity, highAdUnitId: String, lowAdUnitId: String, onAdDismissed: (() -> Unit)? = null) {
         if (AhidoSdk.isAdsDisabled || activity.isActivityInPiP()) {
             Log.d("AhidoAds", "Ads are disabled or activity is in PiP mode. Skipping showInterstitial2F.")
@@ -313,8 +269,6 @@ class AhidoAds(val config: Config) {
         } else if (AhidoAdPool.hasAd(AdType.INTERSTITIAL, lowAdUnitId)) {
             showInterstitial(activity, lowAdUnitId, onAdDismissed)
         } else {
-            // Fallback: explicitly retrieve any available interstitial from the pool
-            // regardless of its ad unit ID (e.g. leftover from a previous waterfall load).
             val fallbackAd = AhidoAdPool.getAnyAd(AdType.INTERSTITIAL) as? InterstitialAd
             if (fallbackAd != null) {
                 showInterstitialDirect(activity, fallbackAd, onAdDismissed)
@@ -325,12 +279,6 @@ class AhidoAds(val config: Config) {
         }
     }
 
-    /**
-     * Loads an Interstitial ad with a 2-floor waterfall (High -> Low)
-     * and shows it automatically upon successful load.
-     * Checks the pool, cooldown, and ads-disabled state before displaying a loading dialog.
-     * Proceeds immediately calling [onAdDismissed] if both floors fail or [timeoutMs] expires.
-     */
     fun loadAndShowInterstitial2F(
         activity: Activity,
         highAdUnitId: String,
@@ -346,7 +294,6 @@ class AhidoAds(val config: Config) {
             return
         }
 
-        // Show immediately if a cached Interstitial is already in the pool (0ms delay).
         if (AhidoAdPool.hasAd(AdType.INTERSTITIAL, highAdUnitId) ||
             AhidoAdPool.hasAd(AdType.INTERSTITIAL, lowAdUnitId) ||
             AhidoAdPool.hasAdOfAnyId(AdType.INTERSTITIAL)
@@ -356,7 +303,6 @@ class AhidoAds(val config: Config) {
             return
         }
 
-        // Show preparing ad loading dialog locally
         val dialog = createLoadingDialog(activity, loadingConfig)
         dialog.show()
 
@@ -385,12 +331,6 @@ class AhidoAds(val config: Config) {
         }
     }
 
-    /**
-     * Loads an Interstitial ad and shows it automatically upon successful load.
-     * Checks the pool, cooldown, and ads-disabled state first; if a cached ad is available,
-     * displays it instantly (0ms delay).
-     * Proceeds immediately calling [onAdDismissed] if loading fails or [timeoutMs] expires.
-     */
     fun loadAndShowInterstitial(
         activity: Activity,
         adUnitId: String,
@@ -405,14 +345,12 @@ class AhidoAds(val config: Config) {
             return
         }
 
-        // Check if an ad is already available in the pool.
         if (AhidoAdPool.hasAd(AdType.INTERSTITIAL, adUnitId) || AhidoAdPool.hasAdOfAnyId(AdType.INTERSTITIAL)) {
             Log.d("AhidoAds", "Ad pool has cached Interstitial. Showing instantly.")
             showInterstitial(activity, adUnitId, onAdDismissed)
             return
         }
 
-        // Show preparing ad loading dialog locally
         val dialog = createLoadingDialog(activity, loadingConfig)
         dialog.show()
 
@@ -458,12 +396,9 @@ class AhidoAds(val config: Config) {
 
                 override fun onAdLoaded(rewardedAd: RewardedAd) {
                     AhidoAdPool.putAd(AdType.REWARDED, adUnitId, rewardedAd)
-                    
-                    // Automatically attach ad revenue tracking listener
                     rewardedAd.setOnPaidEventListener { adValue ->
-                        AhidoLogEventManager.logPaidAdImpression(context, adValue, adUnitId, "Rewarded")
+                        AhidoLogEventManager.logPaidAdImpression(context, adValue, adUnitId, "Rewarded", rewardedAd.responseInfo)
                     }
-                    
                     Log.d("AhidoAds", "Rewarded loaded successfully")
                     if (continuation.isActive) {
                         continuation.resume(true)
@@ -473,9 +408,6 @@ class AhidoAds(val config: Config) {
         }
     }
 
-    /**
-     * Shows the Rewarded Ad if it is loaded.
-     */
     fun showRewarded(
         activity: Activity,
         adUnitId: String,
@@ -491,10 +423,9 @@ class AhidoAds(val config: Config) {
         if (ad != null) {
             ad.fullScreenContentCallback = object : com.google.android.gms.ads.FullScreenContentCallback() {
                 override fun onAdClicked() {
-                    // Track click event automatically
                     AhidoLogEventManager.logClickAdsEvent(ad.adUnitId)
                 }
-                
+
                 override fun onAdDismissedFullScreenContent() {
                     onAdDismissed?.invoke()
                 }
@@ -512,10 +443,6 @@ class AhidoAds(val config: Config) {
         }
     }
 
-    /**
-     * Shows an already-retrieved Rewarded Ad directly. Used by the 2-floor waterfall
-     * fallback path where the ad was obtained via [AhidoAdPool.getAnyAd] rather than by ID.
-     */
     private fun showRewardedDirect(
         activity: Activity,
         ad: RewardedAd,
@@ -545,11 +472,6 @@ class AhidoAds(val config: Config) {
         }
     }
 
-    /**
-     * Loads a Rewarded Ad with a 2-floor priority waterfall.
-     * Tries high priority first, falls back to low priority if it fails.
-     * Returns true if successfully loaded on either floor, false otherwise.
-     */
     suspend fun loadRewarded2F(context: Context, highAdUnitId: String, lowAdUnitId: String): Boolean {
         var loaded = loadRewarded(context, highAdUnitId)
         if (!loaded) {
@@ -559,9 +481,6 @@ class AhidoAds(val config: Config) {
         return loaded
     }
 
-    /**
-     * Shows the Rewarded Ad from a 2-floor waterfall by checking either the high or low floor cache.
-     */
     fun showRewarded2F(
         activity: Activity,
         highAdUnitId: String,
@@ -574,8 +493,6 @@ class AhidoAds(val config: Config) {
         } else if (AhidoAdPool.hasAd(AdType.REWARDED, lowAdUnitId)) {
             showRewarded(activity, lowAdUnitId, onUserEarnedReward, onAdDismissed)
         } else {
-            // Fallback: explicitly retrieve any available rewarded ad from the pool
-            // regardless of its ad unit ID (e.g. leftover from a previous waterfall load).
             val fallbackAd = AhidoAdPool.getAnyAd(AdType.REWARDED) as? RewardedAd
             if (fallbackAd != null) {
                 showRewardedDirect(activity, fallbackAd, onUserEarnedReward, onAdDismissed)
@@ -586,11 +503,6 @@ class AhidoAds(val config: Config) {
         }
     }
 
-    /**
-     * Loads a Rewarded ad with a 2-floor waterfall (High -> Low) and shows it automatically
-     * upon successful load. Checks the pool and ads-disabled state before showing the loading dialog.
-     * If both floors fail or [timeoutMs] expires, [onAdDismissed] is invoked immediately.
-     */
     fun loadAndShowRewarded2F(
         activity: Activity,
         highAdUnitId: String,
@@ -644,12 +556,6 @@ class AhidoAds(val config: Config) {
         }
     }
 
-    /**
-     * Loads a Rewarded ad and shows it automatically upon successful load.
-     * Checks the pool and ads-disabled state first; if a cached ad is available,
-     * displays it instantly (0ms delay).
-     * Proceeds immediately calling [onAdDismissed] if loading fails or [timeoutMs] expires.
-     */
     fun loadAndShowRewarded(
         activity: Activity,
         adUnitId: String,
@@ -665,7 +571,6 @@ class AhidoAds(val config: Config) {
             return
         }
 
-        // Check if an ad is already available in the pool.
         if (AhidoAdPool.hasAd(AdType.REWARDED, adUnitId) || AhidoAdPool.hasAdOfAnyId(AdType.REWARDED)) {
             Log.d("AhidoAds", "Ad pool has cached Rewarded. Showing instantly.")
             showRewarded(activity, adUnitId, onUserEarnedReward, onAdDismissed)
@@ -700,10 +605,7 @@ class AhidoAds(val config: Config) {
         }
     }
 
-    suspend fun loadAppOpen(
-        context: Context,
-        adUnitId: String
-    ): Boolean {
+    suspend fun loadAppOpen(context: Context, adUnitId: String): Boolean {
         if (AhidoSdk.isAdsDisabled || !AhidoConsentManager.canRequestAds(context)) {
             Log.d("AhidoAds", "Ads disabled or consent not granted. Skipping loadAppOpen.")
             return false
@@ -715,7 +617,7 @@ class AhidoAds(val config: Config) {
                     override fun onAdLoaded(ad: com.google.android.gms.ads.appopen.AppOpenAd) {
                         AhidoAdPool.putAd(AdType.APP_OPEN, adUnitId, ad)
                         ad.setOnPaidEventListener { adValue ->
-                            AhidoLogEventManager.logPaidAdImpression(context, adValue, adUnitId, "AppOpen")
+                            AhidoLogEventManager.logPaidAdImpression(context, adValue, adUnitId, "AppOpen", ad.responseInfo)
                         }
                         if (continuation.isActive) continuation.resume(true)
                     }
@@ -729,9 +631,6 @@ class AhidoAds(val config: Config) {
         }
     }
 
-    /**
-     * Shows a previously loaded App Open Ad. For manual control. The ad is consumed (one-shot).
-     */
     fun showAppOpen(activity: Activity, adUnitId: String, onAdDismissed: (() -> Unit)? = null) {
         if (AhidoSdk.isAdsDisabled || activity.isActivityInPiP()) {
             onAdDismissed?.invoke()
@@ -762,16 +661,6 @@ class AhidoAds(val config: Config) {
         markFullScreenAdShown()
     }
 
-    /**
-     * Loads an App Open ad and shows it as soon as it's ready, displaying a fullscreen loading
-     * dialog while waiting. Designed for splash flows where you want to gate navigation behind the
-     * ad. If loading takes longer than [timeoutMs] or fails, [onAdDismissed] is invoked
-     * immediately so the user is not blocked.
-     *
-     * If you also use the auto-managed mode ([appOpen]), add your splash Activity to its
-     * blocklist via `appOpen.start(blockedActivities = setOf(SplashActivity::class.java, ...))`
-     * to avoid duplicate shows on the same foreground event.
-     */
     fun loadAndShowAppOpen(
         activity: Activity,
         adUnitId: String,
@@ -820,16 +709,7 @@ class AhidoAds(val config: Config) {
         }
     }
 
-    /**
-     * Loads and attaches a Banner Ad directly into a Container View.
-     * Supports collapsible banners by providing [collapsibleType].
-     *
-     * @param activity Android Activity.
-     * @param container Container View to attach the ad to.
-     * @param adUnitId AdMob Ad Unit ID.
-     * @param adSize Ad size (defaults to BANNER).
-     * @param collapsibleType Collapsible position: "top", "bottom", or null (standard adaptive banner).
-     */
+    /** @param collapsibleType "top", "bottom", or null for standard banner. */
     fun showBanner(
         activity: Activity,
         container: ViewGroup,
@@ -840,8 +720,7 @@ class AhidoAds(val config: Config) {
         synchronized(activeBannerContainers) {
             activeBannerContainers[container] = false
         }
-        
-        // Destroy any existing AdView in this container first
+
         for (i in 0 until container.childCount) {
             val child = container.getChildAt(i)
             if (child is AdView) {
@@ -849,7 +728,7 @@ class AhidoAds(val config: Config) {
             }
         }
         container.removeAllViews()
-        
+
         container.addOnAttachStateChangeListener(object : android.view.View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: android.view.View) {
                 synchronized(activeBannerContainers) {
@@ -861,7 +740,6 @@ class AhidoAds(val config: Config) {
                 synchronized(activeBannerContainers) {
                     activeBannerContainers.remove(container)
                 }
-                // Destroy AdViews inside the container on detach to prevent memory leaks
                 for (i in 0 until container.childCount) {
                     val child = container.getChildAt(i)
                     if (child is AdView) {
@@ -881,21 +759,19 @@ class AhidoAds(val config: Config) {
         val adView = AdView(activity)
         adView.adUnitId = adUnitId
         adView.setAdSize(adSize)
-        
-        // Track ad revenue automatically
+
         adView.setOnPaidEventListener { adValue ->
-            AhidoLogEventManager.logPaidAdImpression(activity, adValue, adUnitId, "Banner")
+            AhidoLogEventManager.logPaidAdImpression(activity, adValue, adUnitId, "Banner", adView.responseInfo)
         }
-        
-        // Track ad clicks automatically
+
         adView.adListener = object : com.google.android.gms.ads.AdListener() {
             override fun onAdClicked() {
                 AhidoLogEventManager.logClickAdsEvent(adUnitId)
             }
         }
-        
+
         container.addView(adView)
-        
+
         val adRequest = if (collapsibleType != null) {
             val extras = android.os.Bundle().apply {
                 putString("collapsible", collapsibleType)
@@ -909,17 +785,12 @@ class AhidoAds(val config: Config) {
         adView.loadAd(adRequest)
     }
 
-    /**
-     * Loads a Native Ad asynchronously. Checks the pool first.
-     * Returns the NativeAd object if successful, null otherwise.
-     */
     suspend fun loadNativeAd(context: Context, adUnitId: String): NativeAd? {
         if (AhidoSdk.isAdsDisabled || !AhidoConsentManager.canRequestAds(context)) {
             Log.d("AhidoAds", "Ads are disabled or UMP Consent is not gathered. Skipping loadNativeAd.")
             return null
         }
-        
-        // Check pool first.
+
         val cachedAd = AhidoAdPool.getAd(AdType.NATIVE, adUnitId) as? NativeAd
         if (cachedAd != null) {
             Log.d("AhidoAds", "Returning cached Native Ad from pool.")
@@ -929,25 +800,21 @@ class AhidoAds(val config: Config) {
         return suspendCancellableCoroutine { continuation ->
             val adLoader = AdLoader.Builder(context, adUnitId)
                 .forNativeAd { nativeAd ->
-                    // Track ad revenue automatically
                     nativeAd.setOnPaidEventListener { adValue ->
-                        AhidoLogEventManager.logPaidAdImpression(context, adValue, adUnitId, "Native")
+                        AhidoLogEventManager.logPaidAdImpression(context, adValue, adUnitId, "Native", nativeAd.responseInfo)
                     }
-                    
                     if (continuation.isActive) {
                         continuation.resume(nativeAd)
                     } else {
-                        // If the load finishes after the coroutine was cancelled (e.g. timeout),
-                        // store the ad into the pool for future reuse.
+                        // Cache late-arriving ad if caller timed out or cancelled
                         AhidoAdPool.putAd(AdType.NATIVE, adUnitId, nativeAd)
                     }
                 }
                 .withAdListener(object : com.google.android.gms.ads.AdListener() {
                     override fun onAdClicked() {
-                        // Track click event automatically
                         AhidoLogEventManager.logClickAdsEvent(adUnitId)
                     }
-                    
+
                     override fun onAdFailedToLoad(loadAdError: LoadAdError) {
                         Log.e("AhidoAds", "Error loading Native Ad: ${loadAdError.message}")
                         if (continuation.isActive) {
@@ -956,21 +823,17 @@ class AhidoAds(val config: Config) {
                     }
                 })
                 .build()
- 
+
             adLoader.loadAd(AdRequest.Builder().build())
         }
     }
 
-    /**
-     * Preloads a Native Ad and stores it in the pool.
-     */
     fun preloadNativeAd(context: Context, adUnitId: String, onLoaded: ((success: Boolean) -> Unit)? = null) {
         if (AhidoSdk.isAdsDisabled || !AhidoConsentManager.canRequestAds(context)) {
             onLoaded?.invoke(false)
             return
         }
-        
-        // Already preloaded.
+
         if (AhidoAdPool.hasAd(AdType.NATIVE, adUnitId)) {
             onLoaded?.invoke(true)
             return
@@ -979,7 +842,7 @@ class AhidoAds(val config: Config) {
         val adLoader = AdLoader.Builder(context, adUnitId)
             .forNativeAd { nativeAd ->
                 nativeAd.setOnPaidEventListener { adValue ->
-                    AhidoLogEventManager.logPaidAdImpression(context, adValue, adUnitId, "Native")
+                    AhidoLogEventManager.logPaidAdImpression(context, adValue, adUnitId, "Native", nativeAd.responseInfo)
                 }
                 AhidoAdPool.putAd(AdType.NATIVE, adUnitId, nativeAd)
                 onLoaded?.invoke(true)
@@ -997,9 +860,6 @@ class AhidoAds(val config: Config) {
         adLoader.loadAd(AdRequest.Builder().build())
     }
 
-    /**
-     * Preloads a Native Ad with a 2-floor priority waterfall.
-     */
     fun preloadNativeAd2F(context: Context, highAdUnitId: String, lowAdUnitId: String, onComplete: ((success: Boolean) -> Unit)? = null) {
         preloadNativeAd(context, highAdUnitId) { success ->
             if (success) {
@@ -1012,11 +872,6 @@ class AhidoAds(val config: Config) {
         }
     }
 
-    /**
-     * Loads a Native Ad with a 2-floor priority waterfall.
-     * Tries high priority first, falls back to low priority if it fails.
-     * Returns the loaded NativeAd if successful on either floor, null otherwise.
-     */
     suspend fun loadNativeAd2F(context: Context, highAdUnitId: String, lowAdUnitId: String): NativeAd? {
         var nativeAd = loadNativeAd(context, highAdUnitId)
         if (nativeAd == null) {
@@ -1026,15 +881,6 @@ class AhidoAds(val config: Config) {
         return nativeAd
     }
 
-    /**
-     * Loads a Native Ad and immediately displays it in the provided container ViewGroup.
-     * Uses the default SDK native ad layout.
-     *
-     * @param context Android context.
-     * @param adUnitId The Ad Unit ID.
-     * @param container The container ViewGroup where the ad will be placed.
-     * @param onComplete Callback executed with the loading result (true if success, false if failed).
-     */
     fun loadAndShowNativeAd(
         context: Context,
         adUnitId: String,
@@ -1053,8 +899,6 @@ class AhidoAds(val config: Config) {
         scope.launch {
             val nativeAd = loadNativeAd(context, adUnitId)
             val activity = container.context.findActivity()
-            // activity == null → container is hosted by a non-Activity context (e.g. Application);
-            // proceed normally since there is no lifecycle to check.
             if (activity == null || activity.isActivityAlive()) {
                 if (nativeAd != null) {
                     attachInlineNativeAd(context, container, nativeAd, activity)
@@ -1063,23 +907,12 @@ class AhidoAds(val config: Config) {
                     onComplete?.invoke(false)
                 }
             } else {
-                // Activity was destroyed while the ad was loading — destroy ad to avoid leaks.
                 nativeAd?.destroy()
                 onComplete?.invoke(false)
             }
         }
     }
 
-    /**
-     * Loads a Native Ad with a 2-floor waterfall and immediately displays it in the provided container ViewGroup.
-     * Uses the default SDK native ad layout.
-     *
-     * @param context Android context.
-     * @param highAdUnitId High priority Ad Unit ID.
-     * @param lowAdUnitId Low priority Ad Unit ID.
-     * @param container The container ViewGroup where the ad will be placed.
-     * @param onComplete Callback executed with the loading result.
-     */
     fun loadAndShowNativeAd2F(
         context: Context,
         highAdUnitId: String,
@@ -1099,8 +932,6 @@ class AhidoAds(val config: Config) {
         scope.launch {
             val nativeAd = loadNativeAd2F(context, highAdUnitId, lowAdUnitId)
             val activity = container.context.findActivity()
-            // activity == null → container is hosted by a non-Activity context (e.g. Application);
-            // proceed normally since there is no lifecycle to check.
             if (activity == null || activity.isActivityAlive()) {
                 if (nativeAd != null) {
                     attachInlineNativeAd(context, container, nativeAd, activity)
@@ -1109,7 +940,6 @@ class AhidoAds(val config: Config) {
                     onComplete?.invoke(false)
                 }
             } else {
-                // Activity was destroyed while the ad was loading — destroy ad to avoid leaks.
                 nativeAd?.destroy()
                 onComplete?.invoke(false)
             }
@@ -1128,7 +958,6 @@ class AhidoAds(val config: Config) {
         nativeAd: NativeAd,
         activity: Activity?
     ) {
-        // Destroy any previously attached NativeAd or AdView in this container
         destroyInlineNativeAd(container)
         for (i in 0 until container.childCount) {
             val child = container.getChildAt(i)
@@ -1166,29 +995,18 @@ class AhidoAds(val config: Config) {
         }
     }
 
-    /**
-     * Inflates the SDK's default Native AdView using View Binding.
-     */
     fun inflateDefaultNativeAdView(context: Context): NativeAdView {
         val binding = AhidoDefaultNativeAdBinding.inflate(LayoutInflater.from(context))
         val adView = binding.root
-        
-        // Register layout views to the Google NativeAdView wrapper
         adView.headlineView = binding.adHeadline
         adView.bodyView = binding.adBody
         adView.callToActionView = binding.adCallToAction
         adView.iconView = binding.adAppIcon
         adView.mediaView = binding.adMedia
-        
         return adView
     }
 
-    /**
-     * Populates native ad details into a NativeAdView.
-     * Safely checks for mapped views to support both View Binding structures and custom XMLs.
-     */
     fun populateNativeAdView(nativeAd: NativeAd, adView: NativeAdView) {
-        // Map elements safely, supporting both pre-bound View Binding references and custom lookups
         adView.headlineView = adView.findViewById(R.id.ad_headline) ?: adView.headlineView
         adView.bodyView = adView.findViewById(R.id.ad_body) ?: adView.bodyView
         adView.callToActionView = adView.findViewById(R.id.ad_call_to_action) ?: adView.callToActionView
@@ -1227,23 +1045,11 @@ class AhidoAds(val config: Config) {
 
     data class Config(
         val testDeviceIds: List<String> = emptyList(),
-        /**
-         * Minimum elapsed time (in ms) between two full-screen ads (Interstitial OR App Open).
-         * Within this window, further full-screen show requests are silently skipped and their
-         * `onAdDismissed` callback fires immediately so the user can proceed.
-         *
-         * Rewarded ads are NOT subject to this cooldown because they are user-initiated and the
-         * user expects the reward.
-         *
-         * Default: 30 seconds. Set to 0 to disable cooldown.
-         */
+        /** Min interval (ms) between Interstitial/App Open ads; 0 disables. */
         val fullScreenAdCooldownMs: Long = 30_000L
     )
 }
 
-/**
- * Context extension to safely unwrap and find the host Activity.
- */
 fun Context.findActivity(): Activity? {
     var ctx = this
     while (ctx is android.content.ContextWrapper) {
@@ -1253,9 +1059,6 @@ fun Context.findActivity(): Activity? {
     return null
 }
 
-/**
- * Safely check if the activity is in Picture-in-Picture mode, supporting SDKs back to API 21.
- */
 fun Activity.isActivityInPiP(): Boolean {
     return android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N && this.isInPictureInPictureMode
 }

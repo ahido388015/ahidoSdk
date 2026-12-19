@@ -15,25 +15,7 @@ import com.google.android.gms.ads.appopen.AppOpenAd
 import com.ahido.sdk.AhidoSdk
 import com.ahido.sdk.event.AhidoLogEventManager
 
-/**
- * Auto-managed App Open ads.
- *
- * Loads on start, listens to ProcessLifecycleOwner ON_START events to detect when the app
- * comes to foreground, and shows the loaded ad on the current Activity. Cold start is skipped
- * by default to avoid showing on first launch.
- *
- * Use the blocklist to suppress auto-show on specific screens (e.g. Splash, Onboarding,
- * Premium subscription pages):
- * ```
- * AhidoSdk.ads.appOpen.start(
- *     application = this,
- *     adUnitId = "...",
- *     blockedActivities = setOf(SplashActivity::class.java, OnboardingActivity::class.java)
- * )
- * ```
- *
- * For one-off suppression around your own splash interstitial flow, use [disableNextShow].
- */
+/** Auto-managed App Open ads triggered on process foreground. */
 class AhidoAppOpenAdManager : Application.ActivityLifecycleCallbacks, DefaultLifecycleObserver {
 
     private var application: Application? = null
@@ -50,9 +32,6 @@ class AhidoAppOpenAdManager : Application.ActivityLifecycleCallbacks, DefaultLif
 
     private var currentActivity: Activity? = null
 
-    /**
-     * Starts the manager. Must be called from your Application.onCreate (or after AhidoSdk.init).
-     */
     fun start(
         application: Application,
         adUnitId: String,
@@ -71,23 +50,19 @@ class AhidoAppOpenAdManager : Application.ActivityLifecycleCallbacks, DefaultLif
         loadAd()
     }
 
-    /** Replaces the blocklist of Activity classes where auto-show is suppressed. */
     fun setBlockedActivities(activities: Set<Class<out Activity>>) {
         blockedActivities.clear()
         blockedActivities.addAll(activities)
     }
 
-    /** Adds a single Activity class to the auto-show blocklist. */
     fun addBlockedActivity(activity: Class<out Activity>) {
         blockedActivities.add(activity)
     }
 
-    /** Removes a single Activity class from the auto-show blocklist. */
     fun removeBlockedActivity(activity: Class<out Activity>) {
         blockedActivities.remove(activity)
     }
 
-    /** Stops the manager and unregisters lifecycle callbacks. */
     fun stop() {
         if (!isInitialized) return
         application?.unregisterActivityLifecycleCallbacks(this)
@@ -96,12 +71,10 @@ class AhidoAppOpenAdManager : Application.ActivityLifecycleCallbacks, DefaultLif
         isInitialized = false
     }
 
-    /** Skip the next auto-show. Useful when running another full-screen ad (e.g. splash inter). */
     fun disableNextShow() {
         skipNextShow = true
     }
 
-    /** True if a non-expired App Open ad is currently cached and ready to show. */
     fun isAdAvailable(): Boolean {
         val unitId = adUnitId ?: return false
         return AhidoAdPool.hasAd(AdType.APP_OPEN, unitId)
@@ -123,7 +96,7 @@ class AhidoAppOpenAdManager : Application.ActivityLifecycleCallbacks, DefaultLif
                     AhidoAdPool.putAd(AdType.APP_OPEN, unitId, ad)
                     isLoadingAd = false
                     ad.setOnPaidEventListener { adValue ->
-                        AhidoLogEventManager.logPaidAdImpression(app, adValue, unitId, "AppOpen")
+                        AhidoLogEventManager.logPaidAdImpression(app, adValue, unitId, "AppOpen", ad.responseInfo)
                     }
                     Log.d(TAG, "App Open Ad loaded.")
                 }
@@ -195,8 +168,6 @@ class AhidoAppOpenAdManager : Application.ActivityLifecycleCallbacks, DefaultLif
         AhidoSdk.ads.markFullScreenAdShown()
     }
 
-    // -------------------- Application.ActivityLifecycleCallbacks --------------------
-
     override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
     override fun onActivityStarted(activity: Activity) {
         if (!isShowingAd) currentActivity = activity
@@ -209,8 +180,6 @@ class AhidoAppOpenAdManager : Application.ActivityLifecycleCallbacks, DefaultLif
     override fun onActivityDestroyed(activity: Activity) {
         if (currentActivity === activity) currentActivity = null
     }
-
-    // -------------------- DefaultLifecycleObserver (process foreground) --------------------
 
     override fun onStart(owner: LifecycleOwner) {
         if (skipFirstLaunch && isFirstLaunch) {

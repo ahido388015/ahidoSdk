@@ -1,6 +1,8 @@
 package com.ahido.sdk.ads
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
@@ -10,19 +12,6 @@ import com.google.android.gms.ads.AdView
 import com.ahido.sdk.AhidoSdk
 import com.ahido.sdk.event.AhidoLogEventManager
 
-/**
- * A Composable that displays an AdMob Banner Ad.
- * Can be used directly in any Jetpack Compose screen.
- * Supports collapsible banners by providing [collapsibleType].
- *
- * Automatically skips rendering when ads are disabled (e.g. premium purchase)
- * or UMP consent has not been granted, matching the View-based [AhidoAds.showBanner] behavior.
- *
- * @param adUnitId The AdMob Ad Unit ID.
- * @param modifier Modifier for custom layout configuration.
- * @param adSize The Banner Ad size (defaults to BANNER).
- * @param collapsibleType Collapsible position: "top", "bottom", or null (standard adaptive banner).
- */
 @Composable
 fun AhidoBannerAd(
     adUnitId: String,
@@ -30,9 +19,9 @@ fun AhidoBannerAd(
     adSize: AdSize = AdSize.BANNER,
     collapsibleType: String? = null
 ) {
-    // Guard: skip rendering entirely when ads are disabled or consent is not granted.
     val context = LocalContext.current
-    if (AhidoSdk.isAdsDisabled || !AhidoConsentManager.canRequestAds(context)) {
+    val adsDisabled by AhidoSdk.isAdsDisabledFlow.collectAsState()
+    if (adsDisabled || !AhidoConsentManager.canRequestAds(context)) {
         return
     }
 
@@ -42,19 +31,14 @@ fun AhidoBannerAd(
             AdView(ctx).apply {
                 setAdSize(adSize)
                 setAdUnitId(adUnitId)
-                
-                // Automatically track ad revenue impressions
                 setOnPaidEventListener { adValue ->
-                    AhidoLogEventManager.logPaidAdImpression(ctx, adValue, adUnitId, "Banner")
+                    AhidoLogEventManager.logPaidAdImpression(ctx, adValue, adUnitId, "Banner", responseInfo)
                 }
-                
-                // Automatically track ad clicks
                 adListener = object : com.google.android.gms.ads.AdListener() {
                     override fun onAdClicked() {
                         AhidoLogEventManager.logClickAdsEvent(adUnitId)
                     }
                 }
-                
                 val adRequest = if (collapsibleType != null) {
                     val extras = android.os.Bundle().apply {
                         putString("collapsible", collapsibleType)

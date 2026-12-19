@@ -9,9 +9,9 @@ import com.adjust.sdk.AdjustConfig
 import com.adjust.sdk.AdjustEvent
 import com.adjust.sdk.LogLevel
 import com.appsflyer.AppsFlyerLib
+import com.facebook.appevents.AppEventsConstants
 import com.facebook.appevents.AppEventsLogger
 import com.google.firebase.analytics.FirebaseAnalytics
-
 import java.lang.ref.WeakReference
 
 enum class TrackerPlatform {
@@ -28,7 +28,6 @@ class AhidoTracker(context: Context, private val config: Config) {
     private var facebookLogger: AppEventsLogger? = null
 
     init {
-        // Initialize Firebase Analytics
         if (config.enableFirebase) {
             try {
                 firebaseAnalytics = FirebaseAnalytics.getInstance(context)
@@ -37,7 +36,6 @@ class AhidoTracker(context: Context, private val config: Config) {
             }
         }
 
-        // Initialize AppsFlyer
         if (config.appsFlyerDevKey != null) {
             try {
                 val appsFlyer = AppsFlyerLib.getInstance()
@@ -49,7 +47,6 @@ class AhidoTracker(context: Context, private val config: Config) {
             }
         }
 
-        // Initialize Facebook SDK Analytics
         if (config.enableFacebook) {
             try {
                 facebookLogger = AppEventsLogger.newLogger(context)
@@ -63,7 +60,6 @@ class AhidoTracker(context: Context, private val config: Config) {
             }
         }
 
-        // Initialize Adjust SDK
         if (config.adjustAppToken != null) {
             try {
                 val environment = if (config.adjustSandbox) {
@@ -81,14 +77,6 @@ class AhidoTracker(context: Context, private val config: Config) {
         }
     }
 
-    /**
-     * Logs a custom event to specified analytics providers.
-     * By default, it logs to all active providers configured.
-     *
-     * @param eventName Name of the event to log.
-     * @param params Optional bundle of parameters.
-     * @param platforms Set of platforms to log the event to.
-     */
     fun logEvent(
         eventName: String,
         params: Bundle? = null,
@@ -96,7 +84,6 @@ class AhidoTracker(context: Context, private val config: Config) {
     ) {
         Log.d("AhidoTracker", "Logging event: $eventName to $platforms, Params: ${params?.toString() ?: "empty"}")
 
-        // 1. Log to Firebase
         if (platforms.contains(TrackerPlatform.FIREBASE)) {
             try {
                 firebaseAnalytics?.logEvent(eventName, params)
@@ -105,42 +92,45 @@ class AhidoTracker(context: Context, private val config: Config) {
             }
         }
 
-        // 2. Log to AppsFlyer (Convert Bundle to Map)
         if (platforms.contains(TrackerPlatform.APPSFLYER) && config.appsFlyerDevKey != null) {
             try {
                 var finalEventName = eventName
                 val paramsMap = bundleToMap(params)?.toMutableMap() ?: mutableMapOf()
 
-                // Translate Firebase standard "ad_impression" to AppsFlyer "af_ad_impression"
-                if (eventName == "ad_impression") {
-                    finalEventName = "af_ad_impression"
-                    
-                    // Map parameters to AppsFlyer standard names
-                    val adUnit = paramsMap["ad_unit_name"] ?: paramsMap["adunitid"]
-                    if (adUnit != null) paramsMap["af_ad_revenue_ad_unit"] = adUnit
-                    
-                    val adFormat = paramsMap["ad_format"] ?: paramsMap["adformat"]
-                    if (adFormat != null) paramsMap["af_ad_revenue_ad_type"] = adFormat
-                    
-                    val adSource = paramsMap["ad_source"] ?: paramsMap["ad_platform"] ?: "AdMob"
-                    paramsMap["af_ad_revenue_network_name"] = adSource
+                when (eventName) {
+                    "ad_impression" -> {
+                        finalEventName = "af_ad_impression"
+                        val adUnit = paramsMap["ad_unit_name"] ?: paramsMap["adunitid"]
+                        if (adUnit != null) paramsMap["af_ad_revenue_ad_unit"] = adUnit
+                        val adFormat = paramsMap["ad_format"] ?: paramsMap["adformat"]
+                        if (adFormat != null) paramsMap["af_ad_revenue_ad_type"] = adFormat
+                        val adSource = paramsMap["ad_source"] ?: paramsMap["ad_platform"] ?: "AdMob"
+                        paramsMap["af_ad_revenue_network_name"] = adSource
+                    }
+                    "purchase" -> {
+                        finalEventName = "af_purchase"
+                        paramsMap["product_id"]?.let { paramsMap["af_content_id"] = it }
+                        paramsMap["order_id"]?.let { paramsMap["af_order_id"] = it }
+                    }
+                    "subscribe" -> {
+                        finalEventName = "af_subscribe"
+                        paramsMap["product_id"]?.let { paramsMap["af_content_id"] = it }
+                        paramsMap["order_id"]?.let { paramsMap["af_order_id"] = it }
+                    }
+                    "start_trial" -> {
+                        finalEventName = "af_start_trial"
+                        paramsMap["product_id"]?.let { paramsMap["af_content_id"] = it }
+                        paramsMap["order_id"]?.let { paramsMap["af_order_id"] = it }
+                        paramsMap["trial_price"]?.let { paramsMap["af_price"] = it }
+                    }
                 }
 
-                // Map standard revenue parameter names for AppsFlyer dashboard integration
                 if (paramsMap.containsKey("value")) {
                     val valObj = paramsMap["value"]
-                    if (valObj is Number) {
-                        paramsMap["af_revenue"] = valObj.toDouble()
-                    } else {
-                        paramsMap["af_revenue"] = valObj.toString().toDoubleOrNull() ?: 0.0
-                    }
+                    paramsMap["af_revenue"] = if (valObj is Number) valObj.toDouble() else valObj.toString().toDoubleOrNull() ?: 0.0
                 } else if (paramsMap.containsKey("revenue")) {
                     val revObj = paramsMap["revenue"]
-                    if (revObj is Number) {
-                        paramsMap["af_revenue"] = revObj.toDouble()
-                    } else {
-                        paramsMap["af_revenue"] = revObj.toString().toDoubleOrNull() ?: 0.0
-                    }
+                    paramsMap["af_revenue"] = if (revObj is Number) revObj.toDouble() else revObj.toString().toDoubleOrNull() ?: 0.0
                 }
                 if (paramsMap.containsKey("currency")) {
                     paramsMap["af_currency"] = paramsMap["currency"] ?: "USD"
@@ -157,12 +147,11 @@ class AhidoTracker(context: Context, private val config: Config) {
             }
         }
 
-        // 3. Log to Facebook AppEvents
         if (platforms.contains(TrackerPlatform.FACEBOOK) && config.enableFacebook) {
             try {
                 var valueToSum: Double? = null
                 var fbParams: Bundle? = params
-                
+
                 if (params != null) {
                     @Suppress("DEPRECATION")
                     val rawVal = params.get("value") ?: params.get("revenue")
@@ -172,7 +161,6 @@ class AhidoTracker(context: Context, private val config: Config) {
                         valueToSum = rawVal.toDoubleOrNull()
                     }
 
-                    // Map "currency" to Facebook's expected "fb_currency"
                     if (params.containsKey("currency")) {
                         fbParams = Bundle(params).apply {
                             putString("fb_currency", params.getString("currency"))
@@ -180,22 +168,28 @@ class AhidoTracker(context: Context, private val config: Config) {
                     }
                 }
 
-                // Translate standard "purchase" or "subscribe" events to Facebook's logPurchase
-                if ((eventName == "purchase" || eventName == "subscribe") && valueToSum != null) {
-                    val currencyCode = params?.getString("currency") ?: "USD"
-                    try {
-                        val bigDecimalVal = java.math.BigDecimal.valueOf(valueToSum)
-                        val currency = java.util.Currency.getInstance(currencyCode)
-                        facebookLogger?.logPurchase(bigDecimalVal, currency, fbParams)
-                    } catch (e: Exception) {
-                        Log.e("AhidoTracker", "Facebook logPurchase failed: ${e.message}")
-                        // Fallback to standard logEvent on failure
+                when {
+                    eventName == "start_trial" -> {
+                        facebookLogger?.logEvent(AppEventsConstants.EVENT_NAME_START_TRIAL, fbParams)
+                    }
+                    (eventName == "purchase" || eventName == "subscribe") && valueToSum != null -> {
+                        val currencyCode = params?.getString("currency") ?: "USD"
+                        if (eventName == "subscribe") {
+                            facebookLogger?.logEvent(AppEventsConstants.EVENT_NAME_SUBSCRIBE, valueToSum, fbParams)
+                        }
+                        try {
+                            val bigDecimalVal = java.math.BigDecimal.valueOf(valueToSum)
+                            val currency = java.util.Currency.getInstance(currencyCode)
+                            facebookLogger?.logPurchase(bigDecimalVal, currency, fbParams)
+                        } catch (e: Exception) {
+                            Log.e("AhidoTracker", "Facebook logPurchase failed: ${e.message}")
+                            facebookLogger?.logEvent(eventName, valueToSum, fbParams)
+                        }
+                    }
+                    valueToSum != null -> {
                         facebookLogger?.logEvent(eventName, valueToSum, fbParams)
                     }
-                } else {
-                    if (valueToSum != null) {
-                        facebookLogger?.logEvent(eventName, valueToSum, fbParams)
-                    } else {
+                    else -> {
                         facebookLogger?.logEvent(eventName, fbParams)
                     }
                 }
@@ -204,7 +198,6 @@ class AhidoTracker(context: Context, private val config: Config) {
             }
         }
 
-        // 4. Log to Adjust
         if (platforms.contains(TrackerPlatform.ADJUST) && config.adjustAppToken != null) {
             try {
                 val token = config.adjustEventTokens[eventName]
@@ -214,7 +207,6 @@ class AhidoTracker(context: Context, private val config: Config) {
                     val adjustEvent = AdjustEvent(token)
                     val paramsMap = bundleToMap(params) ?: emptyMap()
 
-                    // Forward standard revenue + currency to Adjust's setRevenue API
                     val rawRevenue = paramsMap["value"] ?: paramsMap["revenue"]
                     val revenue = when (rawRevenue) {
                         is Number -> rawRevenue.toDouble()
@@ -226,7 +218,6 @@ class AhidoTracker(context: Context, private val config: Config) {
                         adjustEvent.setRevenue(revenue, currency)
                     }
 
-                    // Forward remaining params as Adjust callback parameters (visible in Adjust dashboard)
                     for ((k, v) in paramsMap) {
                         if (k == "value" || k == "revenue" || k == "currency") continue
                         adjustEvent.addCallbackParameter(k, v.toString())
@@ -240,58 +231,30 @@ class AhidoTracker(context: Context, private val config: Config) {
         }
     }
 
-    /**
-     * Logs an event specifically to Firebase Analytics.
-     */
     fun logFirebaseEvent(eventName: String, params: Bundle? = null) {
         logEvent(eventName, params, setOf(TrackerPlatform.FIREBASE))
     }
 
-    /**
-     * Logs an event specifically to AppsFlyer.
-     */
     fun logAppsFlyerEvent(eventName: String, params: Bundle? = null) {
         logEvent(eventName, params, setOf(TrackerPlatform.APPSFLYER))
     }
 
-    /**
-     * Logs an event specifically to Facebook AppEvents.
-     */
     fun logFacebookEvent(eventName: String, params: Bundle? = null) {
         logEvent(eventName, params, setOf(TrackerPlatform.FACEBOOK))
     }
 
-    /**
-     * Logs an event specifically to Adjust. Requires a token mapped via [Config.adjustEventTokens].
-     */
     fun logAdjustEvent(eventName: String, params: Bundle? = null) {
         logEvent(eventName, params, setOf(TrackerPlatform.ADJUST))
     }
 
-    /**
-     * Forwards ad revenue to Adjust via its dedicated `Adjust.trackAdRevenue` API. This is more
-     * idiomatic than `trackEvent` for ad revenue: it lands in Adjust's "Ad Revenue" dashboard with
-     * automatic eCPM/ARPDAU rollups, and **does not require an event token**.
-     *
-     * Called automatically by `AhidoLogEventManager.logPaidAdImpression` for every paid impression
-     * (Banner / Interstitial / Rewarded / Native / App Open). You normally do not need to call
-     * this yourself.
-     *
-     * @param revenueUsd Revenue value in the supplied [currency].
-     * @param currency ISO 4217 currency code, e.g. "USD".
-     * @param adUnitId AdMob ad unit ID (or other network's unit identifier).
-     * @param adFormat Ad format string used as Adjust placement (e.g. "Banner", "Interstitial").
-     * @param adNetworkSource Adjust ad source identifier. Defaults to `"admob_sdk"`.
-     *   For other networks, pass the matching `AdjustConfig.AD_REVENUE_*` constant or its raw
-     *   string value (e.g. `"applovin_max_sdk"`, `"ironsource_sdk"`, `"unity_sdk"`,
-     *   `"admost_sdk"`, `"adx_sdk"`, or `AdjustConfig.AD_REVENUE_PUBLISHER` for custom).
-     */
+    /** Sends ad revenue to Adjust via `Adjust.trackAdRevenue` (no event token required). */
     fun logAdRevenue(
         revenueUsd: Double,
         currency: String,
         adUnitId: String,
         adFormat: String,
-        adNetworkSource: String = "admob_sdk"
+        adNetworkSource: String = "admob_sdk",
+        adNetworkName: String? = null
     ) {
         if (config.adjustAppToken == null) return
         try {
@@ -299,26 +262,24 @@ class AhidoTracker(context: Context, private val config: Config) {
             adRevenue.setRevenue(revenueUsd, currency)
             adRevenue.setAdRevenueUnit(adUnitId)
             adRevenue.setAdRevenuePlacement(adFormat)
+            if (!adNetworkName.isNullOrBlank()) {
+                adRevenue.setAdRevenueNetwork(adNetworkName)
+            }
             Adjust.trackAdRevenue(adRevenue)
         } catch (e: Exception) {
             Log.e("AhidoTracker", "Adjust trackAdRevenue failed: ${e.message}")
         }
     }
 
-    /**
-     * Sets user identity / customer ID across all tracking providers.
-     */
     fun setUserId(userId: String) {
         Log.d("AhidoTracker", "Setting User ID: $userId")
 
-        // Firebase User ID
         try {
             firebaseAnalytics?.setUserId(userId)
         } catch (e: Exception) {
             Log.e("AhidoTracker", "Firebase setUserId failed: ${e.message}")
         }
 
-        // AppsFlyer Customer User ID
         if (config.appsFlyerDevKey != null) {
             try {
                 AppsFlyerLib.getInstance().setCustomerUserId(userId)
@@ -327,7 +288,6 @@ class AhidoTracker(context: Context, private val config: Config) {
             }
         }
 
-        // Facebook User ID
         if (config.enableFacebook) {
             try {
                 AppEventsLogger.setUserID(userId)
@@ -336,7 +296,6 @@ class AhidoTracker(context: Context, private val config: Config) {
             }
         }
 
-        // Adjust User ID — surfaced to dashboard as a global callback parameter
         if (config.adjustAppToken != null) {
             try {
                 Adjust.addGlobalCallbackParameter("user_id", userId)
@@ -346,9 +305,6 @@ class AhidoTracker(context: Context, private val config: Config) {
         }
     }
 
-    /**
-     * Sets a user property (Firebase Analytics specific).
-     */
     fun setUserProperty(name: String, value: String?) {
         Log.d("AhidoTracker", "Setting User Property: $name -> $value")
         try {
@@ -358,9 +314,6 @@ class AhidoTracker(context: Context, private val config: Config) {
         }
     }
 
-    /**
-     * Logs a screen view event.
-     */
     fun logScreenView(screenName: String, screenClass: String? = null) {
         val bundle = Bundle().apply {
             putString(FirebaseAnalytics.Param.SCREEN_NAME, screenName)
@@ -371,9 +324,6 @@ class AhidoTracker(context: Context, private val config: Config) {
         logEvent(FirebaseAnalytics.Event.SCREEN_VIEW, bundle)
     }
 
-    /**
-     * Helper to convert Bundle objects to Maps (for AppsFlyer).
-     */
     @Suppress("DEPRECATION")
     private fun bundleToMap(bundle: Bundle?): Map<String, Any>? {
         if (bundle == null) return null
@@ -391,19 +341,9 @@ class AhidoTracker(context: Context, private val config: Config) {
         val enableFirebase: Boolean = true,
         val appsFlyerDevKey: String? = null,
         val enableFacebook: Boolean = false,
-        /**
-         * Adjust app token (from your Adjust dashboard). When `null`, Adjust is disabled.
-         */
         val adjustAppToken: String? = null,
-        /**
-         * When `true`, Adjust runs in sandbox/test environment with verbose logging.
-         * Set to `true` for debug builds, `false` for production.
-         */
         val adjustSandbox: Boolean = false,
-        /**
-         * Maps your event names (used in `logEvent`) to Adjust event tokens (created on the
-         * Adjust dashboard). Events without a mapping are skipped for Adjust silently.
-         */
+        /** Maps event names (e.g. "purchase", "start_trial") to Adjust event tokens. */
         val adjustEventTokens: Map<String, String> = emptyMap()
     )
 }
