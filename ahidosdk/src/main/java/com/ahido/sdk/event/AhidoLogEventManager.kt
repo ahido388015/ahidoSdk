@@ -3,8 +3,8 @@ package com.ahido.sdk.event
 import android.content.Context
 import android.os.Bundle
 import android.util.Log
-import com.google.android.gms.ads.AdValue
-import com.google.android.gms.ads.ResponseInfo
+import com.google.android.libraries.ads.mobile.sdk.common.AdValue
+import com.google.android.libraries.ads.mobile.sdk.common.ResponseInfo
 import com.google.firebase.analytics.FirebaseAnalytics
 import com.ahido.sdk.AhidoSdk
 import com.ahido.sdk.util.AhidoPreferenceUtils
@@ -20,7 +20,7 @@ object AhidoLogEventManager {
         responseInfo: ResponseInfo? = null
     ) {
         val revenueUsd = adValue.valueMicros / 1_000_000.0
-        val adSourceName = responseInfo?.loadedAdapterResponseInfo?.adSourceName
+        val adSourceName = responseInfo?.loadedAdSourceResponseInfo?.name
             ?.takeIf { it.isNotBlank() } ?: "AdMob"
         Log.d(TAG, "Ad Impression Revenue: $revenueUsd USD, Format: $adFormat, Source: $adSourceName, Unit: $adUnitId")
 
@@ -37,7 +37,7 @@ object AhidoLogEventManager {
         val params = Bundle().apply {
             putDouble("valuemicros", adValue.valueMicros.toDouble())
             putString("currency", adValue.currencyCode)
-            putInt("precision", adValue.precisionType)
+            putInt("precision", adValue.precisionType.ordinal)
             putString("adunitid", adUnitId)
             putString("adformat", adFormat)
             putString("ad_source", adSourceName)
@@ -47,7 +47,7 @@ object AhidoLogEventManager {
         val valueParams = Bundle().apply {
             putDouble("value", revenueUsd)
             putString("currency", adValue.currencyCode)
-            putInt("precision", adValue.precisionType)
+            putInt("precision", adValue.precisionType.ordinal)
             putString("adunitid", adUnitId)
             putString("adformat", adFormat)
             putString("ad_source", adSourceName)

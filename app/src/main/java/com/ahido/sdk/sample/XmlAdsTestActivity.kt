@@ -4,7 +4,7 @@ import android.os.Bundle
 import androidx.appcompat.app.AppCompatActivity
 import com.ahido.sdk.AhidoSdk
 import com.ahido.sdk.sample.databinding.ActivityXmlAdsTestBinding
-import com.google.android.gms.ads.AdSize
+import com.google.android.libraries.ads.mobile.sdk.banner.AdSize
 
 class XmlAdsTestActivity : AppCompatActivity() {
 
@@ -29,5 +29,17 @@ class XmlAdsTestActivity : AppCompatActivity() {
             adUnitId = TestAdIds.NATIVE,
             container = binding.inlineNativeContainer
         )
+
+        binding.btnShowSqueezeback.setOnClickListener {
+            AhidoSdk.ads.squeezeback.loadAndShow(
+                activity = this,
+                adUnitId = TestAdIds.SQUEEZEBACK,
+                fallbackBackgroundColor = android.graphics.Color.BLACK
+            )
+        }
+
+        binding.btnHideSqueezeback.setOnClickListener {
+            AhidoSdk.ads.squeezeback.hide()
+        }
     }
 }

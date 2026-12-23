@@ -3,11 +3,12 @@ agp = "8.2.2"
 kotlin = "1.9.22"
 coreKtx = "1.12.0"
 appcompat = "1.6.1"
-playServicesAds = "23.0.0"
+adsMobileSdk = "1.7.0"
+userMessagingPlatform = "4.0.0"
 playBilling = "8.0.0"
 firebaseAnalytics = "21.6.1"
 mavenPublish = "0.28.0"
-composeBom = "2024.02.00"
+composeBom = "2024.09.00"
 appsflyer = "6.13.0"
 facebook = "17.0.0"
 installReferrer = "2.2"
@@ -20,7 +21,8 @@ activityCompose = "1.8.2"
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 androidx-appcompat = { group = "androidx.appcompat", name = "appcompat", version.ref = "appcompat" }
-play-services-ads = { group = "com.google.android.gms", name = "play-services-ads", version.ref = "playServicesAds" }
+ads-mobile-sdk = { group = "com.google.android.libraries.ads.mobile.sdk", name = "ads-mobile-sdk", version.ref = "adsMobileSdk" }
+user-messaging-platform = { group = "com.google.android.ump", name = "user-messaging-platform", version.ref = "userMessagingPlatform" }
 play-billing = { group = "com.android.billingclient", name = "billing", version.ref = "playBilling" }
 firebase-analytics = { group = "com.google.firebase", name = "firebase-analytics-ktx", version.ref = "firebaseAnalytics" }
 compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "composeBom" }

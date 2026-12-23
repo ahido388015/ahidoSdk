@@ -6,16 +6,21 @@ import android.app.Application
 import android.os.Bundle
 import androidx.core.app.OnPictureInPictureModeChangedProvider
 import androidx.core.util.Consumer
-import com.google.android.gms.ads.MobileAds
+import com.google.android.libraries.ads.mobile.sdk.MobileAds
+import com.google.android.libraries.ads.mobile.sdk.common.RequestConfiguration
+import com.google.android.libraries.ads.mobile.sdk.initialization.InitializationConfig
 import com.ahido.sdk.ads.AhidoAds
 import com.ahido.sdk.ads.AhidoConsentManager
 import com.ahido.sdk.billing.AhidoBilling
 import com.ahido.sdk.tracking.AhidoTracker
 
 import com.ahido.sdk.util.AhidoPreferenceUtils
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 object AhidoSdk {
     private var isInitialized = false
@@ -52,15 +57,42 @@ object AhidoSdk {
             return
         }
         val appContext = context.applicationContext
+        val appId = ads.config.adMobAppId?.takeIf { it.isNotBlank() }
+            ?: resolveManifestAdMobAppId(appContext)
+        if (appId.isNullOrBlank()) {
+            android.util.Log.e(
+                "AhidoSdk",
+                "Missing AdMob App ID. Provide AhidoAds.Config(adMobAppId = ...) or com.google.android.gms.ads.APPLICATION_ID in AndroidManifest.xml."
+            )
+            return
+        }
 
-        val requestConfiguration = com.google.android.gms.ads.RequestConfiguration.Builder()
+        isMobileAdsInitialized = true
+        val requestConfiguration = RequestConfiguration.Builder()
             .setTestDeviceIds(ads.config.testDeviceIds)
             .build()
-        MobileAds.setRequestConfiguration(requestConfiguration)
 
-        MobileAds.initialize(appContext) {}
-        isMobileAdsInitialized = true
-        android.util.Log.d("AhidoSdk", "Google Mobile Ads initialized successfully.")
+        CoroutineScope(Dispatchers.IO).launch {
+            MobileAds.initialize(
+                appContext,
+                InitializationConfig.Builder(appId).build()
+            ) {
+                MobileAds.setRequestConfiguration(requestConfiguration)
+                android.util.Log.d("AhidoSdk", "Google Mobile Ads Next-Gen SDK initialized successfully.")
+            }
+        }
+    }
+
+    private fun resolveManifestAdMobAppId(context: Context): String? {
+        return try {
+            val appInfo = context.packageManager.getApplicationInfo(
+                context.packageName,
+                android.content.pm.PackageManager.GET_META_DATA
+            )
+            appInfo.metaData?.getString("com.google.android.gms.ads.APPLICATION_ID")
+        } catch (_: Exception) {
+            null
+        }
     }
 
     fun init(context: Context, config: SdkConfig) {

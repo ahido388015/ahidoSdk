@@ -2,7 +2,9 @@ package com.ahido.sdk.ads
 
 import android.os.Handler
 import android.os.Looper
-import com.google.android.gms.ads.nativead.NativeAd
+import com.google.android.libraries.ads.mobile.sdk.common.ExperimentalApi
+import com.google.android.libraries.ads.mobile.sdk.nativead.NativeAd
+import com.google.android.libraries.ads.mobile.sdk.squeezeback.SqueezebackAd
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 
@@ -10,7 +12,8 @@ enum class AdType {
     INTERSTITIAL,
     REWARDED,
     APP_OPEN,
-    NATIVE
+    NATIVE,
+    SQUEEZEBACK
 }
 
 data class CachedAd(
@@ -105,13 +108,22 @@ object AhidoAdPool {
         toDestroy.forEach { destroyIfNativeAd(it) }
     }
 
+    @OptIn(ExperimentalApi::class)
     private fun destroyIfNativeAd(adObject: Any) {
-        if (adObject is NativeAd) {
-            if (Looper.myLooper() == Looper.getMainLooper()) {
+        when (adObject) {
+            is NativeAd -> runDestroyOnMain { adObject.destroy() }
+            is SqueezebackAd -> runDestroyOnMain {
+                adObject.hide()
                 adObject.destroy()
-            } else {
-                Handler(Looper.getMainLooper()).post { adObject.destroy() }
             }
+        }
+    }
+
+    private fun runDestroyOnMain(action: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            action()
+        } else {
+            Handler(Looper.getMainLooper()).post(action)
         }
     }
 }

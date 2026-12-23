@@ -6,9 +6,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
-import com.google.android.gms.ads.AdRequest
-import com.google.android.gms.ads.AdSize
-import com.google.android.gms.ads.AdView
+import com.google.android.gms.ads.mediation.admob.AdMobAdapter
+import com.google.android.libraries.ads.mobile.sdk.banner.AdSize
+import com.google.android.libraries.ads.mobile.sdk.banner.AdView
+import com.google.android.libraries.ads.mobile.sdk.banner.BannerAd
+import com.google.android.libraries.ads.mobile.sdk.banner.BannerAdEventCallback
+import com.google.android.libraries.ads.mobile.sdk.banner.BannerAdRequest
+import com.google.android.libraries.ads.mobile.sdk.common.AdLoadCallback
+import com.google.android.libraries.ads.mobile.sdk.common.AdValue
+import com.google.android.libraries.ads.mobile.sdk.common.LoadAdError
 import com.ahido.sdk.AhidoSdk
 import com.ahido.sdk.event.AhidoLogEventManager
 
@@ -29,27 +35,35 @@ fun AhidoBannerAd(
         modifier = modifier,
         factory = { ctx ->
             AdView(ctx).apply {
-                setAdSize(adSize)
-                setAdUnitId(adUnitId)
-                setOnPaidEventListener { adValue ->
-                    AhidoLogEventManager.logPaidAdImpression(ctx, adValue, adUnitId, "Banner", responseInfo)
-                }
-                adListener = object : com.google.android.gms.ads.AdListener() {
-                    override fun onAdClicked() {
-                        AhidoLogEventManager.logClickAdsEvent(adUnitId)
-                    }
-                }
-                val adRequest = if (collapsibleType != null) {
+                val requestBuilder = BannerAdRequest.Builder(adUnitId, adSize)
+                if (collapsibleType != null) {
                     val extras = android.os.Bundle().apply {
                         putString("collapsible", collapsibleType)
                     }
-                    AdRequest.Builder()
-                        .addNetworkExtrasBundle(com.google.ads.mediation.admob.AdMobAdapter::class.java, extras)
-                        .build()
-                } else {
-                    AdRequest.Builder().build()
+                    requestBuilder.putAdSourceExtrasBundle(AdMobAdapter::class.java, extras)
                 }
-                loadAd(adRequest)
+                loadAd(
+                    requestBuilder.build(),
+                    object : AdLoadCallback<BannerAd> {
+                        override fun onAdLoaded(ad: BannerAd) {
+                            ad.adEventCallback = object : BannerAdEventCallback {
+                                override fun onAdPaid(value: AdValue) {
+                                    AhidoLogEventManager.logPaidAdImpression(
+                                        ctx, value, adUnitId, "Banner", ad.getResponseInfo()
+                                    )
+                                }
+
+                                override fun onAdClicked() {
+                                    AhidoLogEventManager.logClickAdsEvent(adUnitId)
+                                }
+                            }
+                        }
+
+                        override fun onAdFailedToLoad(adError: LoadAdError) {
+                            android.util.Log.e("AhidoBannerAd", "Error loading Banner: ${adError.message}")
+                        }
+                    }
+                )
             }
         },
         onRelease = { adView ->
