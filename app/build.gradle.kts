@@ -5,12 +5,12 @@ plugins {
 
 android {
     namespace = "com.ahido.sdk.sample"
-    compileSdk = 34
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.ahido.sdk.sample"
-        minSdk = 21
-        targetSdk = 34
+        minSdk = 28
+        targetSdk = 36
         versionCode = 1
         versionName = "1.0.0"
     }

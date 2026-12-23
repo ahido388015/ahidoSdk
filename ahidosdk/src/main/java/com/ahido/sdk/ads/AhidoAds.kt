@@ -7,21 +7,34 @@ import android.os.Looper
 import android.util.Log
 import android.view.LayoutInflater
 import android.view.ViewGroup
-import com.google.android.gms.ads.AdRequest
-import com.google.android.gms.ads.AdSize
-import com.google.android.gms.ads.AdView
-import com.google.android.gms.ads.LoadAdError
-import com.google.android.gms.ads.interstitial.InterstitialAd
-import com.google.android.gms.ads.interstitial.InterstitialAdLoadCallback
-import com.google.android.gms.ads.rewarded.RewardedAd
-import com.google.android.gms.ads.rewarded.RewardedAdLoadCallback
-import com.google.android.gms.ads.AdLoader
-import com.google.android.gms.ads.nativead.NativeAd
-import com.google.android.gms.ads.nativead.NativeAdView
-import com.ahido.sdk.R
 import com.ahido.sdk.AhidoSdk
+import com.ahido.sdk.R
 import com.ahido.sdk.databinding.AhidoDefaultNativeAdBinding
 import com.ahido.sdk.event.AhidoLogEventManager
+import com.google.android.gms.ads.mediation.admob.AdMobAdapter
+import com.google.android.libraries.ads.mobile.sdk.appopen.AppOpenAd
+import com.google.android.libraries.ads.mobile.sdk.appopen.AppOpenAdEventCallback
+import com.google.android.libraries.ads.mobile.sdk.banner.AdSize
+import com.google.android.libraries.ads.mobile.sdk.banner.AdView
+import com.google.android.libraries.ads.mobile.sdk.banner.BannerAd
+import com.google.android.libraries.ads.mobile.sdk.banner.BannerAdEventCallback
+import com.google.android.libraries.ads.mobile.sdk.banner.BannerAdRequest
+import com.google.android.libraries.ads.mobile.sdk.common.AdLoadCallback
+import com.google.android.libraries.ads.mobile.sdk.common.AdRequest
+import com.google.android.libraries.ads.mobile.sdk.common.AdValue
+import com.google.android.libraries.ads.mobile.sdk.common.FullScreenContentError
+import com.google.android.libraries.ads.mobile.sdk.common.LoadAdError
+import com.google.android.libraries.ads.mobile.sdk.interstitial.InterstitialAd
+import com.google.android.libraries.ads.mobile.sdk.interstitial.InterstitialAdEventCallback
+import com.google.android.libraries.ads.mobile.sdk.nativead.MediaView
+import com.google.android.libraries.ads.mobile.sdk.nativead.NativeAd
+import com.google.android.libraries.ads.mobile.sdk.nativead.NativeAdEventCallback
+import com.google.android.libraries.ads.mobile.sdk.nativead.NativeAdLoader
+import com.google.android.libraries.ads.mobile.sdk.nativead.NativeAdLoaderCallback
+import com.google.android.libraries.ads.mobile.sdk.nativead.NativeAdRequest
+import com.google.android.libraries.ads.mobile.sdk.nativead.NativeAdView
+import com.google.android.libraries.ads.mobile.sdk.rewarded.RewardedAd
+import com.google.android.libraries.ads.mobile.sdk.rewarded.RewardedAdEventCallback
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
@@ -29,6 +42,7 @@ import kotlin.coroutines.resume
 class AhidoAds(val config: Config) {
 
     val appOpen: AhidoAppOpenAdManager = AhidoAppOpenAdManager()
+    val squeezeback: AhidoSqueezebackManager = AhidoSqueezebackManager()
 
     private val activeNativeAdViews = java.util.Collections.synchronizedSet(
         java.util.Collections.newSetFromMap(java.util.WeakHashMap<AhidoNativeAdView, Boolean>())
@@ -79,6 +93,7 @@ class AhidoAds(val config: Config) {
 
     /** Hides and destroys all active ads on the main thread. */
     fun hideAllActiveAds() {
+        squeezeback.destroy()
         AhidoAdPool.clearAll()
         runOnMainThread {
             synchronized(activeNativeAdViews) {
@@ -124,6 +139,10 @@ class AhidoAds(val config: Config) {
     fun onPictureInPictureModeChanged(activity: Activity, isInPictureInPictureMode: Boolean) {
         Log.d("AhidoAds", "Activity ${activity.javaClass.simpleName} Picture-in-Picture mode changed: isInPictureInPictureMode = $isInPictureInPictureMode")
 
+        if (isInPictureInPictureMode) {
+            squeezeback.hide()
+        }
+
         synchronized(activeNativeAdViews) {
             for (view in activeNativeAdViews) {
                 if (view.context.findActivity() == activity) {
@@ -159,8 +178,8 @@ class AhidoAds(val config: Config) {
             return false
         }
         return suspendCancellableCoroutine { continuation ->
-            val adRequest = AdRequest.Builder().build()
-            InterstitialAd.load(context, adUnitId, adRequest, object : InterstitialAdLoadCallback() {
+            val adRequest = AdRequest.Builder(adUnitId).build()
+            InterstitialAd.load(adRequest, object : AdLoadCallback<InterstitialAd> {
                 override fun onAdFailedToLoad(adError: LoadAdError) {
                     Log.e("AhidoAds", "Error loading Interstitial: ${adError.message}")
                     if (continuation.isActive) {
@@ -168,11 +187,8 @@ class AhidoAds(val config: Config) {
                     }
                 }
 
-                override fun onAdLoaded(interstitialAd: InterstitialAd) {
-                    AhidoAdPool.putAd(AdType.INTERSTITIAL, adUnitId, interstitialAd)
-                    interstitialAd.setOnPaidEventListener { adValue ->
-                        AhidoLogEventManager.logPaidAdImpression(context, adValue, adUnitId, "Interstitial", interstitialAd.responseInfo)
-                    }
+                override fun onAdLoaded(ad: InterstitialAd) {
+                    AhidoAdPool.putAd(AdType.INTERSTITIAL, adUnitId, ad)
                     Log.d("AhidoAds", "Interstitial loaded successfully")
                     if (continuation.isActive) {
                         continuation.resume(true)
@@ -204,21 +220,7 @@ class AhidoAds(val config: Config) {
         }
         val ad = AhidoAdPool.getAd(AdType.INTERSTITIAL, adUnitId) as? InterstitialAd
         if (ad != null) {
-            ad.fullScreenContentCallback = object : com.google.android.gms.ads.FullScreenContentCallback() {
-                override fun onAdClicked() {
-                    AhidoLogEventManager.logClickAdsEvent(ad.adUnitId)
-                }
-
-                override fun onAdDismissedFullScreenContent() {
-                    onAdDismissed?.invoke()
-                }
-
-                override fun onAdFailedToShowFullScreenContent(adError: com.google.android.gms.ads.AdError) {
-                    onAdDismissed?.invoke()
-                }
-            }
-            ad.show(activity)
-            markFullScreenAdShown()
+            showInterstitialDirect(activity, ad, onAdDismissed)
         } else {
             Log.w("AhidoAds", "Interstitial Ad is not ready yet.")
             onAdDismissed?.invoke()
@@ -236,21 +238,30 @@ class AhidoAds(val config: Config) {
             onAdDismissed?.invoke()
             return
         }
-        ad.fullScreenContentCallback = object : com.google.android.gms.ads.FullScreenContentCallback() {
+        val appContext = activity.applicationContext
+        val adUnitId = ad.adUnitId
+        ad.adEventCallback = object : InterstitialAdEventCallback {
+            override fun onAdPaid(value: AdValue) {
+                AhidoLogEventManager.logPaidAdImpression(appContext, value, adUnitId, "Interstitial", ad.getResponseInfo())
+            }
+
             override fun onAdClicked() {
-                AhidoLogEventManager.logClickAdsEvent(ad.adUnitId)
+                AhidoLogEventManager.logClickAdsEvent(adUnitId)
             }
 
             override fun onAdDismissedFullScreenContent() {
-                onAdDismissed?.invoke()
+                runOnMainThread { onAdDismissed?.invoke() }
             }
 
-            override fun onAdFailedToShowFullScreenContent(adError: com.google.android.gms.ads.AdError) {
-                onAdDismissed?.invoke()
+            override fun onAdFailedToShowFullScreenContent(fullScreenContentError: FullScreenContentError) {
+                runOnMainThread { onAdDismissed?.invoke() }
             }
         }
-        ad.show(activity)
-        markFullScreenAdShown()
+        squeezeback.hide()
+        runOnMainThread {
+            ad.show(activity)
+            markFullScreenAdShown()
+        }
     }
 
     fun showInterstitial2F(activity: Activity, highAdUnitId: String, lowAdUnitId: String, onAdDismissed: (() -> Unit)? = null) {
@@ -385,8 +396,8 @@ class AhidoAds(val config: Config) {
             return false
         }
         return suspendCancellableCoroutine { continuation ->
-            val adRequest = AdRequest.Builder().build()
-            RewardedAd.load(context, adUnitId, adRequest, object : RewardedAdLoadCallback() {
+            val adRequest = AdRequest.Builder(adUnitId).build()
+            RewardedAd.load(adRequest, object : AdLoadCallback<RewardedAd> {
                 override fun onAdFailedToLoad(adError: LoadAdError) {
                     Log.e("AhidoAds", "Error loading Rewarded: ${adError.message}")
                     if (continuation.isActive) {
@@ -394,11 +405,8 @@ class AhidoAds(val config: Config) {
                     }
                 }
 
-                override fun onAdLoaded(rewardedAd: RewardedAd) {
-                    AhidoAdPool.putAd(AdType.REWARDED, adUnitId, rewardedAd)
-                    rewardedAd.setOnPaidEventListener { adValue ->
-                        AhidoLogEventManager.logPaidAdImpression(context, adValue, adUnitId, "Rewarded", rewardedAd.responseInfo)
-                    }
+                override fun onAdLoaded(ad: RewardedAd) {
+                    AhidoAdPool.putAd(AdType.REWARDED, adUnitId, ad)
                     Log.d("AhidoAds", "Rewarded loaded successfully")
                     if (continuation.isActive) {
                         continuation.resume(true)
@@ -421,22 +429,7 @@ class AhidoAds(val config: Config) {
         }
         val ad = AhidoAdPool.getAd(AdType.REWARDED, adUnitId) as? RewardedAd
         if (ad != null) {
-            ad.fullScreenContentCallback = object : com.google.android.gms.ads.FullScreenContentCallback() {
-                override fun onAdClicked() {
-                    AhidoLogEventManager.logClickAdsEvent(ad.adUnitId)
-                }
-
-                override fun onAdDismissedFullScreenContent() {
-                    onAdDismissed?.invoke()
-                }
-
-                override fun onAdFailedToShowFullScreenContent(adError: com.google.android.gms.ads.AdError) {
-                    onAdDismissed?.invoke()
-                }
-            }
-            ad.show(activity) { rewardItem ->
-                onUserEarnedReward(rewardItem.amount, rewardItem.type)
-            }
+            showRewardedDirect(activity, ad, onUserEarnedReward, onAdDismissed)
         } else {
             Log.w("AhidoAds", "Rewarded Ad is not ready yet.")
             onAdDismissed?.invoke()
@@ -454,21 +447,30 @@ class AhidoAds(val config: Config) {
             onAdDismissed?.invoke()
             return
         }
-        ad.fullScreenContentCallback = object : com.google.android.gms.ads.FullScreenContentCallback() {
+        val appContext = activity.applicationContext
+        val adUnitId = ad.adUnitId
+        ad.adEventCallback = object : RewardedAdEventCallback {
+            override fun onAdPaid(value: AdValue) {
+                AhidoLogEventManager.logPaidAdImpression(appContext, value, adUnitId, "Rewarded", ad.getResponseInfo())
+            }
+
             override fun onAdClicked() {
-                AhidoLogEventManager.logClickAdsEvent(ad.adUnitId)
+                AhidoLogEventManager.logClickAdsEvent(adUnitId)
             }
 
             override fun onAdDismissedFullScreenContent() {
-                onAdDismissed?.invoke()
+                runOnMainThread { onAdDismissed?.invoke() }
             }
 
-            override fun onAdFailedToShowFullScreenContent(adError: com.google.android.gms.ads.AdError) {
-                onAdDismissed?.invoke()
+            override fun onAdFailedToShowFullScreenContent(fullScreenContentError: FullScreenContentError) {
+                runOnMainThread { onAdDismissed?.invoke() }
             }
         }
-        ad.show(activity) { rewardItem ->
-            onUserEarnedReward(rewardItem.amount, rewardItem.type)
+        squeezeback.hide()
+        runOnMainThread {
+            ad.show(activity) { rewardItem ->
+                runOnMainThread { onUserEarnedReward(rewardItem.amount, rewardItem.type) }
+            }
         }
     }
 
@@ -611,19 +613,17 @@ class AhidoAds(val config: Config) {
             return false
         }
         return suspendCancellableCoroutine { continuation ->
-            com.google.android.gms.ads.appopen.AppOpenAd.load(
-                context, adUnitId, AdRequest.Builder().build(),
-                object : com.google.android.gms.ads.appopen.AppOpenAd.AppOpenAdLoadCallback() {
-                    override fun onAdLoaded(ad: com.google.android.gms.ads.appopen.AppOpenAd) {
+            val adRequest = AdRequest.Builder(adUnitId).build()
+            AppOpenAd.load(
+                adRequest,
+                object : AdLoadCallback<AppOpenAd> {
+                    override fun onAdLoaded(ad: AppOpenAd) {
                         AhidoAdPool.putAd(AdType.APP_OPEN, adUnitId, ad)
-                        ad.setOnPaidEventListener { adValue ->
-                            AhidoLogEventManager.logPaidAdImpression(context, adValue, adUnitId, "AppOpen", ad.responseInfo)
-                        }
                         if (continuation.isActive) continuation.resume(true)
                     }
 
-                    override fun onAdFailedToLoad(error: LoadAdError) {
-                        Log.e("AhidoAds", "Error loading App Open: ${error.message}")
+                    override fun onAdFailedToLoad(adError: LoadAdError) {
+                        Log.e("AhidoAds", "Error loading App Open: ${adError.message}")
                         if (continuation.isActive) continuation.resume(false)
                     }
                 }
@@ -641,24 +641,35 @@ class AhidoAds(val config: Config) {
             onAdDismissed?.invoke()
             return
         }
-        val ad = AhidoAdPool.getAd(AdType.APP_OPEN, adUnitId) as? com.google.android.gms.ads.appopen.AppOpenAd
+        val ad = AhidoAdPool.getAd(AdType.APP_OPEN, adUnitId) as? AppOpenAd
         if (ad == null) {
             Log.w("AhidoAds", "App Open Ad is not ready yet.")
             onAdDismissed?.invoke()
             return
         }
-        ad.fullScreenContentCallback = object : com.google.android.gms.ads.FullScreenContentCallback() {
+        val appContext = activity.applicationContext
+        ad.adEventCallback = object : AppOpenAdEventCallback {
+            override fun onAdPaid(value: AdValue) {
+                AhidoLogEventManager.logPaidAdImpression(appContext, value, adUnitId, "AppOpen", ad.getResponseInfo())
+            }
+
             override fun onAdClicked() {
                 AhidoLogEventManager.logClickAdsEvent(adUnitId)
             }
 
-            override fun onAdDismissedFullScreenContent() { onAdDismissed?.invoke() }
-            override fun onAdFailedToShowFullScreenContent(adError: com.google.android.gms.ads.AdError) {
-                onAdDismissed?.invoke()
+            override fun onAdDismissedFullScreenContent() {
+                runOnMainThread { onAdDismissed?.invoke() }
+            }
+
+            override fun onAdFailedToShowFullScreenContent(fullScreenContentError: FullScreenContentError) {
+                runOnMainThread { onAdDismissed?.invoke() }
             }
         }
-        ad.show(activity)
-        markFullScreenAdShown()
+        squeezeback.hide()
+        runOnMainThread {
+            ad.show(activity)
+            markFullScreenAdShown()
+        }
     }
 
     fun loadAndShowAppOpen(
@@ -756,33 +767,42 @@ class AhidoAds(val config: Config) {
             container.visibility = android.view.View.GONE
             return
         }
+
         val adView = AdView(activity)
-        adView.adUnitId = adUnitId
-        adView.setAdSize(adSize)
-
-        adView.setOnPaidEventListener { adValue ->
-            AhidoLogEventManager.logPaidAdImpression(activity, adValue, adUnitId, "Banner", adView.responseInfo)
-        }
-
-        adView.adListener = object : com.google.android.gms.ads.AdListener() {
-            override fun onAdClicked() {
-                AhidoLogEventManager.logClickAdsEvent(adUnitId)
-            }
-        }
-
         container.addView(adView)
+        container.visibility = android.view.View.VISIBLE
 
-        val adRequest = if (collapsibleType != null) {
+        val requestBuilder = BannerAdRequest.Builder(adUnitId, adSize)
+        if (collapsibleType != null) {
             val extras = android.os.Bundle().apply {
                 putString("collapsible", collapsibleType)
             }
-            AdRequest.Builder()
-                .addNetworkExtrasBundle(com.google.ads.mediation.admob.AdMobAdapter::class.java, extras)
-                .build()
-        } else {
-            AdRequest.Builder().build()
+            requestBuilder.putAdSourceExtrasBundle(AdMobAdapter::class.java, extras)
         }
-        adView.loadAd(adRequest)
+
+        val appContext = activity.applicationContext
+        adView.loadAd(
+            requestBuilder.build(),
+            object : AdLoadCallback<BannerAd> {
+                override fun onAdLoaded(ad: BannerAd) {
+                    ad.adEventCallback = object : BannerAdEventCallback {
+                        override fun onAdPaid(value: AdValue) {
+                            AhidoLogEventManager.logPaidAdImpression(
+                                appContext, value, adUnitId, "Banner", ad.getResponseInfo()
+                            )
+                        }
+
+                        override fun onAdClicked() {
+                            AhidoLogEventManager.logClickAdsEvent(adUnitId)
+                        }
+                    }
+                }
+
+                override fun onAdFailedToLoad(adError: LoadAdError) {
+                    Log.e("AhidoAds", "Error loading Banner: ${adError.message}")
+                }
+            }
+        )
     }
 
     suspend fun loadNativeAd(context: Context, adUnitId: String): NativeAd? {
@@ -797,34 +817,43 @@ class AhidoAds(val config: Config) {
             return cachedAd
         }
 
+        val appContext = context.applicationContext
         return suspendCancellableCoroutine { continuation ->
-            val adLoader = AdLoader.Builder(context, adUnitId)
-                .forNativeAd { nativeAd ->
-                    nativeAd.setOnPaidEventListener { adValue ->
-                        AhidoLogEventManager.logPaidAdImpression(context, adValue, adUnitId, "Native", nativeAd.responseInfo)
-                    }
-                    if (continuation.isActive) {
-                        continuation.resume(nativeAd)
-                    } else {
-                        // Cache late-arriving ad if caller timed out or cancelled
-                        AhidoAdPool.putAd(AdType.NATIVE, adUnitId, nativeAd)
-                    }
-                }
-                .withAdListener(object : com.google.android.gms.ads.AdListener() {
-                    override fun onAdClicked() {
-                        AhidoLogEventManager.logClickAdsEvent(adUnitId)
+            val request = NativeAdRequest.Builder(
+                adUnitId,
+                listOf(NativeAd.NativeAdType.NATIVE)
+            ).build()
+
+            NativeAdLoader.load(
+                request,
+                object : NativeAdLoaderCallback {
+                    override fun onNativeAdLoaded(nativeAd: NativeAd) {
+                        nativeAd.adEventCallback = object : NativeAdEventCallback {
+                            override fun onAdPaid(value: AdValue) {
+                                AhidoLogEventManager.logPaidAdImpression(
+                                    appContext, value, adUnitId, "Native", nativeAd.getResponseInfo()
+                                )
+                            }
+
+                            override fun onAdClicked() {
+                                AhidoLogEventManager.logClickAdsEvent(adUnitId)
+                            }
+                        }
+                        if (continuation.isActive) {
+                            continuation.resume(nativeAd)
+                        } else {
+                            AhidoAdPool.putAd(AdType.NATIVE, adUnitId, nativeAd)
+                        }
                     }
 
-                    override fun onAdFailedToLoad(loadAdError: LoadAdError) {
-                        Log.e("AhidoAds", "Error loading Native Ad: ${loadAdError.message}")
+                    override fun onAdFailedToLoad(adError: LoadAdError) {
+                        Log.e("AhidoAds", "Error loading Native Ad: ${adError.message}")
                         if (continuation.isActive) {
                             continuation.resume(null)
                         }
                     }
-                })
-                .build()
-
-            adLoader.loadAd(AdRequest.Builder().build())
+                }
+            )
         }
     }
 
@@ -839,25 +868,37 @@ class AhidoAds(val config: Config) {
             return
         }
 
-        val adLoader = AdLoader.Builder(context, adUnitId)
-            .forNativeAd { nativeAd ->
-                nativeAd.setOnPaidEventListener { adValue ->
-                    AhidoLogEventManager.logPaidAdImpression(context, adValue, adUnitId, "Native", nativeAd.responseInfo)
+        val appContext = context.applicationContext
+        val request = NativeAdRequest.Builder(
+            adUnitId,
+            listOf(NativeAd.NativeAdType.NATIVE)
+        ).build()
+
+        NativeAdLoader.load(
+            request,
+            object : NativeAdLoaderCallback {
+                override fun onNativeAdLoaded(nativeAd: NativeAd) {
+                    nativeAd.adEventCallback = object : NativeAdEventCallback {
+                        override fun onAdPaid(value: AdValue) {
+                            AhidoLogEventManager.logPaidAdImpression(
+                                appContext, value, adUnitId, "Native", nativeAd.getResponseInfo()
+                            )
+                        }
+
+                        override fun onAdClicked() {
+                            AhidoLogEventManager.logClickAdsEvent(adUnitId)
+                        }
+                    }
+                    AhidoAdPool.putAd(AdType.NATIVE, adUnitId, nativeAd)
+                    onLoaded?.invoke(true)
                 }
-                AhidoAdPool.putAd(AdType.NATIVE, adUnitId, nativeAd)
-                onLoaded?.invoke(true)
-            }
-            .withAdListener(object : com.google.android.gms.ads.AdListener() {
-                override fun onAdClicked() {
-                    AhidoLogEventManager.logClickAdsEvent(adUnitId)
-                }
-                override fun onAdFailedToLoad(error: LoadAdError) {
-                    Log.e("AhidoAds", "Error preloading Native Ad: ${error.message}")
+
+                override fun onAdFailedToLoad(adError: LoadAdError) {
+                    Log.e("AhidoAds", "Error preloading Native Ad: ${adError.message}")
                     onLoaded?.invoke(false)
                 }
-            })
-            .build()
-        adLoader.loadAd(AdRequest.Builder().build())
+            }
+        )
     }
 
     fun preloadNativeAd2F(context: Context, highAdUnitId: String, lowAdUnitId: String, onComplete: ((success: Boolean) -> Unit)? = null) {
@@ -1002,7 +1043,6 @@ class AhidoAds(val config: Config) {
         adView.bodyView = binding.adBody
         adView.callToActionView = binding.adCallToAction
         adView.iconView = binding.adAppIcon
-        adView.mediaView = binding.adMedia
         return adView
     }
 
@@ -1011,7 +1051,7 @@ class AhidoAds(val config: Config) {
         adView.bodyView = adView.findViewById(R.id.ad_body) ?: adView.bodyView
         adView.callToActionView = adView.findViewById(R.id.ad_call_to_action) ?: adView.callToActionView
         adView.iconView = adView.findViewById(R.id.ad_app_icon) ?: adView.iconView
-        adView.mediaView = adView.findViewById(R.id.ad_media) ?: adView.mediaView
+        val mediaView = adView.findViewById<MediaView>(R.id.ad_media) ?: adView.mediaView
 
         (adView.headlineView as? android.widget.TextView)?.text = nativeAd.headline
 
@@ -1036,7 +1076,7 @@ class AhidoAds(val config: Config) {
             (adView.iconView as? android.widget.ImageView)?.setImageDrawable(nativeAd.icon?.drawable)
         }
 
-        adView.setNativeAd(nativeAd)
+        adView.registerNativeAd(nativeAd, mediaView)
     }
 
     private fun createLoadingDialog(activity: Activity, config: AhidoLoadingDialogConfig): android.app.Dialog {
@@ -1044,6 +1084,8 @@ class AhidoAds(val config: Config) {
     }
 
     data class Config(
+        /** Optional AdMob App ID. Falls back to `com.google.android.gms.ads.APPLICATION_ID` in AndroidManifest.xml. */
+        val adMobAppId: String? = null,
         val testDeviceIds: List<String> = emptyList(),
         /** Min interval (ms) between Interstitial/App Open ads; 0 disables. */
         val fullScreenAdCooldownMs: Long = 30_000L

@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -17,8 +18,9 @@ import androidx.lifecycle.lifecycleScope
 import com.ahido.sdk.AhidoSdk
 import com.ahido.sdk.ads.AhidoBannerAd
 import com.ahido.sdk.ads.AhidoNativeAd
-import com.google.android.gms.ads.AdSize
-import com.google.android.gms.ads.nativead.NativeAd
+import com.ahido.sdk.ads.AhidoSqueezebackManager
+import com.google.android.libraries.ads.mobile.sdk.banner.AdSize
+import com.google.android.libraries.ads.mobile.sdk.nativead.NativeAd
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -26,6 +28,7 @@ class MainActivity : ComponentActivity() {
     private var statusMessage by mutableStateOf("Gathering UMP consent...")
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
 
         AhidoSdk.consent.gatherConsent(this) { error ->
@@ -38,7 +41,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             MaterialTheme {
-                Surface(modifier = Modifier.fillMaxSize()) {
+                Surface(modifier = Modifier.fillMaxSize().safeDrawingPadding()) {
                     AdsTestScreen(
                         status = statusMessage,
                         onStatusChange = { statusMessage = it }
@@ -187,14 +190,51 @@ class MainActivity : ComponentActivity() {
                     }
                 ),
                 AdTestItem(
-                    title = "11. XML Ads Screen (View / Layout)",
+                    title = "11. Squeezeback Ad — Load & Show",
+                    subtitle = "AhidoSdk.ads.squeezeback.loadAndShow()",
+                    onClick = {
+                        onStatusChange("Loading Squeezeback...")
+                        AhidoSdk.ads.squeezeback.loadAndShow(
+                            activity = this@MainActivity,
+                            adUnitId = TestAdIds.SQUEEZEBACK,
+                            fallbackBackgroundColor = android.graphics.Color.BLACK,
+                            listener = object : AhidoSqueezebackManager.SqueezebackListener {
+                                override fun onAdShown() {
+                                    onStatusChange("Squeezeback shown")
+                                }
+
+                                override fun onAdHidden() {
+                                    onStatusChange("Squeezeback hidden")
+                                }
+
+                                override fun onAdFailedToShow(message: String) {
+                                    onStatusChange("Squeezeback error: $message")
+                                }
+
+                                override fun onAdClicked() {
+                                    onStatusChange("Squeezeback clicked")
+                                }
+                            }
+                        )
+                    }
+                ),
+                AdTestItem(
+                    title = "12. Squeezeback Ad — Hide",
+                    subtitle = "AhidoSdk.ads.squeezeback.hide()",
+                    onClick = {
+                        AhidoSdk.ads.squeezeback.hide()
+                        onStatusChange("Squeezeback hidden manually")
+                    }
+                ),
+                AdTestItem(
+                    title = "13. XML Ads Screen (View / Layout)",
                     subtitle = "Open XmlAdsTestActivity (Banner + AhidoNativeAdView)",
                     onClick = {
                         startActivity(Intent(this@MainActivity, XmlAdsTestActivity::class.java))
                     }
                 ),
                 AdTestItem(
-                    title = "12. Toggle Remove Ads",
+                    title = "14. Toggle Remove Ads",
                     subtitle = "isAdsDisabled = $adsDisabled",
                     onClick = {
                         AhidoSdk.setAdsDisabled(!adsDisabled)
@@ -202,7 +242,7 @@ class MainActivity : ComponentActivity() {
                     }
                 ),
                 AdTestItem(
-                    title = "13. Reset UMP Consent & Re-gather",
+                    title = "15. Reset UMP Consent & Re-gather",
                     subtitle = "resetConsent() + gatherConsent()",
                     onClick = {
                         AhidoSdk.consent.resetConsent(this@MainActivity)

@@ -2,7 +2,9 @@
 
 [![](https://jitpack.io/v/ahido388015/ahidoSdk.svg)](https://jitpack.io/#ahido388015/ahidoSdk)
 
-All-in-one Android SDK for AdMob Ads, UMP Consent, Play Billing, and Analytics.
+All-in-one Android SDK for Google Mobile Ads Next-Gen SDK (including Squeezeback Beta), UMP Consent, Play Billing, and Analytics.
+
+> **Requirements:** `minSdk = 28`, `compileSdk = 36`, `targetSdk = 36`. Uses `com.google.android.libraries.ads.mobile.sdk:ads-mobile-sdk:1.7.0`.
 
 ## Setup
 
@@ -40,6 +42,7 @@ AhidoSdk.init(
         isDebug = BuildConfig.DEBUG,
         enableAds = true,
         adConfig = AhidoAds.Config(
+            adMobAppId = "ca-app-pub-3940256099942544~3347511713", // optional if set in AndroidManifest.xml
             testDeviceIds = listOf("TEST_DEVICE_ID"),
             fullScreenAdCooldownMs = 30_000L
         ),
@@ -165,6 +168,17 @@ fun AdButtons() {
         }
     }) { Text("Rewarded") }
 }
+```
+
+### Squeezeback (Beta — Next-Gen SDK)
+```kotlin
+AhidoSdk.ads.squeezeback.loadAndShow(
+    activity = this,
+    adUnitId = "SQUEEZEBACK_NATIVE_ID",
+    fallbackBackgroundColor = Color.BLACK
+)
+
+AhidoSdk.ads.squeezeback.hide()
 ```
 
 ## App Open Auto (`Application.onCreate`)

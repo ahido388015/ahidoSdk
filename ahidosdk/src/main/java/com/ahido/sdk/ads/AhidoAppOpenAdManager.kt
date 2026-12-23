@@ -7,11 +7,13 @@ import android.util.Log
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
-import com.google.android.gms.ads.AdError
-import com.google.android.gms.ads.AdRequest
-import com.google.android.gms.ads.FullScreenContentCallback
-import com.google.android.gms.ads.LoadAdError
-import com.google.android.gms.ads.appopen.AppOpenAd
+import com.google.android.libraries.ads.mobile.sdk.common.AdLoadCallback
+import com.google.android.libraries.ads.mobile.sdk.common.AdRequest
+import com.google.android.libraries.ads.mobile.sdk.common.AdValue
+import com.google.android.libraries.ads.mobile.sdk.common.FullScreenContentError
+import com.google.android.libraries.ads.mobile.sdk.common.LoadAdError
+import com.google.android.libraries.ads.mobile.sdk.appopen.AppOpenAd
+import com.google.android.libraries.ads.mobile.sdk.appopen.AppOpenAdEventCallback
 import com.ahido.sdk.AhidoSdk
 import com.ahido.sdk.event.AhidoLogEventManager
 
@@ -84,26 +86,26 @@ class AhidoAppOpenAdManager : Application.ActivityLifecycleCallbacks, DefaultLif
         val app = application ?: return
         val unitId = adUnitId ?: return
         if (isLoadingAd || isAdAvailable()) return
-        if (AhidoSdk.isAdsDisabled || !AhidoConsentManager.canRequestAds(app)) {
-            Log.d(TAG, "Ads disabled or consent not granted. Skipping App Open load.")
+        if (AhidoSdk.isAdsDisabled || !AhidoConsentManager.canRequestAds(app) ||
+            !com.google.android.libraries.ads.mobile.sdk.MobileAds.isInitialized
+        ) {
+            Log.d(TAG, "Ads disabled, consent not granted, or MobileAds not initialized yet. Skipping App Open load.")
             return
         }
         isLoadingAd = true
+        val adRequest = AdRequest.Builder(unitId).build()
         AppOpenAd.load(
-            app, unitId, AdRequest.Builder().build(),
-            object : AppOpenAd.AppOpenAdLoadCallback() {
+            adRequest,
+            object : AdLoadCallback<AppOpenAd> {
                 override fun onAdLoaded(ad: AppOpenAd) {
                     AhidoAdPool.putAd(AdType.APP_OPEN, unitId, ad)
                     isLoadingAd = false
-                    ad.setOnPaidEventListener { adValue ->
-                        AhidoLogEventManager.logPaidAdImpression(app, adValue, unitId, "AppOpen", ad.responseInfo)
-                    }
                     Log.d(TAG, "App Open Ad loaded.")
                 }
 
-                override fun onAdFailedToLoad(error: LoadAdError) {
+                override fun onAdFailedToLoad(adError: LoadAdError) {
                     isLoadingAd = false
-                    Log.e(TAG, "App Open Ad failed to load: ${error.message}")
+                    Log.e(TAG, "App Open Ad failed to load: ${adError.message}")
                 }
             }
         )
@@ -146,7 +148,12 @@ class AhidoAppOpenAdManager : Application.ActivityLifecycleCallbacks, DefaultLif
             onDismissed?.invoke()
             return
         }
-        ad.fullScreenContentCallback = object : FullScreenContentCallback() {
+        val app = application ?: activity.applicationContext
+        ad.adEventCallback = object : AppOpenAdEventCallback {
+            override fun onAdPaid(value: AdValue) {
+                AhidoLogEventManager.logPaidAdImpression(app, value, unitId, "AppOpen", ad.getResponseInfo())
+            }
+
             override fun onAdClicked() {
                 AhidoLogEventManager.logClickAdsEvent(unitId)
             }
@@ -157,12 +164,13 @@ class AhidoAppOpenAdManager : Application.ActivityLifecycleCallbacks, DefaultLif
                 loadAd()
             }
 
-            override fun onAdFailedToShowFullScreenContent(adError: AdError) {
+            override fun onAdFailedToShowFullScreenContent(fullScreenContentError: FullScreenContentError) {
                 isShowingAd = false
                 onDismissed?.invoke()
                 loadAd()
             }
         }
+        AhidoSdk.ads.squeezeback.hide()
         isShowingAd = true
         ad.show(activity)
         AhidoSdk.ads.markFullScreenAdShown()

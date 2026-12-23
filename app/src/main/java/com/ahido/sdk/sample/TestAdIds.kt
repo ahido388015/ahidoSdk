@@ -7,4 +7,5 @@ object TestAdIds {
     const val REWARDED = "ca-app-pub-3940256099942544/5224354917"
     const val NATIVE = "ca-app-pub-3940256099942544/2247696110"
     const val APP_OPEN = "ca-app-pub-3940256099942544/9257395921"
+    const val SQUEEZEBACK = "ca-app-pub-3940256099942544/9983381271"
 }
