@@ -12,6 +12,7 @@ import com.ahido.sdk.R
 import com.ahido.sdk.databinding.AhidoDefaultNativeAdBinding
 import com.ahido.sdk.event.AhidoLogEventManager
 import com.google.android.gms.ads.mediation.admob.AdMobAdapter
+import com.google.android.libraries.ads.mobile.sdk.MobileAds
 import com.google.android.libraries.ads.mobile.sdk.appopen.AppOpenAd
 import com.google.android.libraries.ads.mobile.sdk.appopen.AppOpenAdEventCallback
 import com.google.android.libraries.ads.mobile.sdk.banner.AdSize
@@ -172,9 +173,15 @@ class AhidoAds(val config: Config) {
         }
     }
 
+    private fun canRequestAds(context: Context): Boolean {
+        return !AhidoSdk.isAdsDisabled &&
+            AhidoConsentManager.canRequestAds(context) &&
+            MobileAds.isInitialized
+    }
+
     suspend fun loadInterstitial(context: Context, adUnitId: String): Boolean {
-        if (AhidoSdk.isAdsDisabled || !AhidoConsentManager.canRequestAds(context)) {
-            Log.d("AhidoAds", "Ads are disabled or UMP Consent is not gathered. Skipping loadInterstitial.")
+        if (!canRequestAds(context)) {
+            Log.d("AhidoAds", "Ads disabled, consent missing, or MobileAds not initialized. Skipping loadInterstitial.")
             return false
         }
         return suspendCancellableCoroutine { continuation ->
@@ -391,8 +398,8 @@ class AhidoAds(val config: Config) {
     }
 
     suspend fun loadRewarded(context: Context, adUnitId: String): Boolean {
-        if (AhidoSdk.isAdsDisabled || !AhidoConsentManager.canRequestAds(context)) {
-            Log.d("AhidoAds", "Ads are disabled or UMP Consent is not gathered. Skipping loadRewarded.")
+        if (!canRequestAds(context)) {
+            Log.d("AhidoAds", "Ads disabled, consent missing, or MobileAds not initialized. Skipping loadRewarded.")
             return false
         }
         return suspendCancellableCoroutine { continuation ->
@@ -608,8 +615,8 @@ class AhidoAds(val config: Config) {
     }
 
     suspend fun loadAppOpen(context: Context, adUnitId: String): Boolean {
-        if (AhidoSdk.isAdsDisabled || !AhidoConsentManager.canRequestAds(context)) {
-            Log.d("AhidoAds", "Ads disabled or consent not granted. Skipping loadAppOpen.")
+        if (!canRequestAds(context)) {
+            Log.d("AhidoAds", "Ads disabled, consent missing, or MobileAds not initialized. Skipping loadAppOpen.")
             return false
         }
         return suspendCancellableCoroutine { continuation ->
@@ -762,8 +769,8 @@ class AhidoAds(val config: Config) {
             }
         })
 
-        if (AhidoSdk.isAdsDisabled || activity.isActivityInPiP() || !AhidoConsentManager.canRequestAds(activity)) {
-            Log.d("AhidoAds", "Ads are disabled, activity is in PiP mode, or UMP Consent is not gathered. Hiding banner container.")
+        if (!canRequestAds(activity) || activity.isActivityInPiP()) {
+            Log.d("AhidoAds", "Ads disabled, PiP mode, consent missing, or MobileAds not initialized. Hiding banner container.")
             container.visibility = android.view.View.GONE
             return
         }
@@ -806,8 +813,8 @@ class AhidoAds(val config: Config) {
     }
 
     suspend fun loadNativeAd(context: Context, adUnitId: String): NativeAd? {
-        if (AhidoSdk.isAdsDisabled || !AhidoConsentManager.canRequestAds(context)) {
-            Log.d("AhidoAds", "Ads are disabled or UMP Consent is not gathered. Skipping loadNativeAd.")
+        if (!canRequestAds(context)) {
+            Log.d("AhidoAds", "Ads disabled, consent missing, or MobileAds not initialized. Skipping loadNativeAd.")
             return null
         }
 
@@ -858,7 +865,7 @@ class AhidoAds(val config: Config) {
     }
 
     fun preloadNativeAd(context: Context, adUnitId: String, onLoaded: ((success: Boolean) -> Unit)? = null) {
-        if (AhidoSdk.isAdsDisabled || !AhidoConsentManager.canRequestAds(context)) {
+        if (!canRequestAds(context)) {
             onLoaded?.invoke(false)
             return
         }

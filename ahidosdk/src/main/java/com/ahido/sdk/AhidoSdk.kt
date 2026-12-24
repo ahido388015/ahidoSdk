@@ -167,6 +167,7 @@ object AhidoSdk {
         if (isInitialized) {
             if (::ads.isInitialized) {
                 ads.appOpen.stop()
+                ads.squeezeback.destroy()
             }
             if (::billing.isInitialized) {
                 billing.release()
