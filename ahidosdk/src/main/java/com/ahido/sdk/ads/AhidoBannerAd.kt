@@ -7,6 +7,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import com.google.android.gms.ads.mediation.admob.AdMobAdapter
+import com.google.android.libraries.ads.mobile.sdk.MobileAds
 import com.google.android.libraries.ads.mobile.sdk.banner.AdSize
 import com.google.android.libraries.ads.mobile.sdk.banner.AdView
 import com.google.android.libraries.ads.mobile.sdk.banner.BannerAd
@@ -27,7 +28,7 @@ fun AhidoBannerAd(
 ) {
     val context = LocalContext.current
     val adsDisabled by AhidoSdk.isAdsDisabledFlow.collectAsState()
-    if (adsDisabled || !AhidoConsentManager.canRequestAds(context)) {
+    if (adsDisabled || !AhidoConsentManager.canRequestAds(context) || !MobileAds.isInitialized) {
         return
     }
 

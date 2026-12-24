@@ -7,6 +7,7 @@ import android.os.Looper
 import android.util.Log
 import com.ahido.sdk.AhidoSdk
 import com.ahido.sdk.event.AhidoLogEventManager
+import com.google.android.libraries.ads.mobile.sdk.MobileAds
 import com.google.android.libraries.ads.mobile.sdk.common.AdLoadCallback
 import com.google.android.libraries.ads.mobile.sdk.common.AdValue
 import com.google.android.libraries.ads.mobile.sdk.common.ExperimentalApi
@@ -50,8 +51,8 @@ class AhidoSqueezebackManager {
     }
 
     suspend fun load(context: Context, adUnitId: String): Boolean {
-        if (AhidoSdk.isAdsDisabled || !AhidoConsentManager.canRequestAds(context)) {
-            Log.d(TAG, "Ads are disabled or UMP Consent is not gathered. Skipping Squeezeback load.")
+        if (AhidoSdk.isAdsDisabled || !AhidoConsentManager.canRequestAds(context) || !MobileAds.isInitialized) {
+            Log.d(TAG, "Ads disabled, consent not gathered, or MobileAds not initialized yet. Skipping Squeezeback load.")
             return false
         }
         if (AhidoAdPool.hasAd(AdType.SQUEEZEBACK, adUnitId)) {
@@ -186,8 +187,19 @@ class AhidoSqueezebackManager {
         listener: SqueezebackListener?
     ) {
         val appContext = activity.applicationContext
-        hide()
+        activeAd?.let { previous ->
+            previous.adEventCallback = null
+            runOnMain {
+                try {
+                    previous.hide()
+                    previous.destroy()
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed to clean up previous Squeezeback ad: ${e.message}")
+                }
+            }
+        }
         activeAd = ad
+        isShowing = false
         ad.adEventCallback = object : SqueezebackAdEventCallback {
             override fun onAdPaid(value: AdValue) {
                 AhidoLogEventManager.logPaidAdImpression(
@@ -208,12 +220,12 @@ class AhidoSqueezebackManager {
                 runOnMain { listener?.onAdHidden() }
             }
 
-            override fun onAdFailedToShow(fullScreenContentError: FullScreenContentError) {
+            override fun onAdFailedToShow(error: FullScreenContentError) {
                 isShowing = false
                 if (activeAd === ad) {
                     activeAd = null
                 }
-                runOnMain { listener?.onAdFailedToShow(fullScreenContentError.message) }
+                runOnMain { listener?.onAdFailedToShow(error.message) }
             }
 
             override fun onAdClicked() {
