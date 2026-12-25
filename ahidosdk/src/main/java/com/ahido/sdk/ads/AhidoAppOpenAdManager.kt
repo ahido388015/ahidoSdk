@@ -82,6 +82,10 @@ class AhidoAppOpenAdManager : Application.ActivityLifecycleCallbacks, DefaultLif
         return AhidoAdPool.hasAd(AdType.APP_OPEN, unitId)
     }
 
+    internal fun preloadIfStarted() {
+        if (isInitialized) loadAd()
+    }
+
     private fun loadAd() {
         val app = application ?: return
         val unitId = adUnitId ?: return
