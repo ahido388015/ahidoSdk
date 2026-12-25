@@ -19,11 +19,11 @@ import androidx.annotation.LayoutRes
 
 /** Priority: [customDialog] > [customLayoutResId] > default style fields. */
 data class AhidoLoadingDialogConfig(
-    @ColorInt val backgroundColor: Int = Color.WHITE,
-    @ColorInt val progressColor: Int? = 0xFFFFC107.toInt(),
-    @ColorInt val textColor: Int = Color.BLACK,
+    @param:ColorInt val backgroundColor: Int = Color.WHITE,
+    @param:ColorInt val progressColor: Int? = 0xFFFFC107.toInt(),
+    @param:ColorInt val textColor: Int = Color.BLACK,
     val text: String? = "Loading ad...",
-    @LayoutRes val customLayoutResId: Int? = null,
+    @param:LayoutRes val customLayoutResId: Int? = null,
     val customDialog: ((Activity) -> Dialog)? = null,
 )
 

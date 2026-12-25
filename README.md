@@ -4,7 +4,9 @@
 
 All-in-one Android SDK for Google Mobile Ads Next-Gen SDK (including Squeezeback Beta), UMP Consent, Play Billing, and Analytics.
 
-> **Requirements:** `minSdk = 28`, `compileSdk = 36`, `targetSdk = 36`. Uses `com.google.android.libraries.ads.mobile.sdk:ads-mobile-sdk:1.7.0`.
+> **Requirements:** `minSdk = 28`, `compileSdk = 36`. The sample app targets API 36. The project uses AGP 8.13.2, Gradle 8.13, Kotlin 2.3.20 and JVM target 17.
+
+Version 1.2 migrates from Google Mobile Ads 23 to GMA Next-Gen 1.7.0 and includes UMP 4.0.0, Play Billing 9.2.1 and Firebase Analytics 24.0.0. When upgrading from 1.1, remove direct dependencies on `play-services-ads` and `play-services-ads-lite` and update ad type imports to `com.google.android.libraries.ads.mobile.sdk`.
 
 ## Setup
 
@@ -22,7 +24,7 @@ dependencyResolutionManagement {
 `app/build.gradle.kts`
 ```kotlin
 dependencies {
-    implementation("com.github.ahido388015.ahidoSdk:ahidosdk:1.1")
+    implementation("com.github.ahido388015:ahidoSdk:1.2")
 }
 ```
 
@@ -245,6 +247,8 @@ AhidoSdk.tracker.logScreenView("HomeScreen", "HomeActivity")
 ```
 
 ## Control & Cleanup
+
+When a Remove Ads subscription expires or is refunded, a successful billing restore re-enables ads. The SDK waits for UMP to allow ad requests before starting Mobile Ads. Compose banners and automatic App Open preloading resume once initialization completes. Calling `setAdsDisabled(false)` also respects `SdkConfig.enableAds` and UMP consent.
 
 ```kotlin
 AhidoSdk.disableAds()

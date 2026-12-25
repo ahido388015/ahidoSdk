@@ -42,17 +42,13 @@ object AhidoConsentManager {
             paramsBuilder.build(),
             {
                 UserMessagingPlatform.loadAndShowConsentFormIfRequired(activity) { formError ->
-                    if (formError != null) {
-                        onComplete(Exception(formError.message))
-                    } else {
-                        if (consentInformation.canRequestAds()) {
-                            AhidoSdk.initializeMobileAds(activity.applicationContext)
-                        }
-                        onComplete(null)
-                    }
+                    AhidoSdk.initializeMobileAds(activity.applicationContext)
+                    onComplete(formError?.let { Exception(it.message) })
                 }
             },
             { requestConsentError ->
+                // UMP can still allow requests using consent from a previous session.
+                AhidoSdk.initializeMobileAds(activity.applicationContext)
                 onComplete(Exception(requestConsentError.message))
             }
         )
@@ -61,6 +57,7 @@ object AhidoConsentManager {
     /** Testing only — resets UMP consent state. */
     fun resetConsent(context: Context) {
         UserMessagingPlatform.getConsentInformation(context).reset()
+        AhidoSdk.initializeMobileAds(context)
     }
 
     fun showPrivacyOptionsForm(
@@ -68,6 +65,7 @@ object AhidoConsentManager {
         onComplete: (error: Exception?) -> Unit
     ) {
         UserMessagingPlatform.showPrivacyOptionsForm(activity) { formError ->
+            AhidoSdk.initializeMobileAds(activity.applicationContext)
             onComplete(formError?.let { Exception(it.message) })
         }
     }

@@ -11,6 +11,7 @@ import com.google.android.libraries.ads.mobile.sdk.common.RequestConfiguration
 import com.google.android.libraries.ads.mobile.sdk.initialization.InitializationConfig
 import com.ahido.sdk.ads.AhidoAds
 import com.ahido.sdk.ads.AhidoConsentManager
+import com.ahido.sdk.ads.MobileAdsStartup
 import com.ahido.sdk.billing.AhidoBilling
 import com.ahido.sdk.tracking.AhidoTracker
 
@@ -31,9 +32,10 @@ object AhidoSdk {
     private val _isAdsDisabledFlow = MutableStateFlow(false)
     val isAdsDisabledFlow: StateFlow<Boolean> = _isAdsDisabledFlow.asStateFlow()
 
-    var isAdsDisabled: Boolean = false
-        private set
+    val isAdsDisabled: Boolean
+        get() = _isAdsDisabledFlow.value
 
+    private var applicationContext: Context? = null
     private var enableAds: Boolean = true
 
     lateinit var ads: AhidoAds
@@ -47,16 +49,25 @@ object AhidoSdk {
 
     val consent: AhidoConsentManager = AhidoConsentManager
 
-    private var isMobileAdsInitialized = false
+    private val mainScope = CoroutineScope(Dispatchers.Main.immediate)
+    private val startup = MobileAdsStartup(
+        canRequestAds = {
+            val context = applicationContext
+            context != null && enableAds && !isAdsDisabled && consent.canRequestAds(context)
+        },
+        isInitialized = { MobileAds.isInitialized },
+        initialize = { startMobileAds(checkNotNull(applicationContext)) },
+        onReady = { ads.appOpen.preloadIfStarted() }
+    )
+    internal val mobileAdsReady = startup.ready
 
-    @Synchronized
     fun initializeMobileAds(context: Context) {
-        if (isMobileAdsInitialized) return
-        if (!enableAds || isAdsDisabled) {
-            android.util.Log.d("AhidoSdk", "Skipping Google Mobile Ads init: ads are disabled.")
-            return
+        if (context.applicationContext === applicationContext) {
+            mainScope.launch { startup.refresh() }
         }
-        val appContext = context.applicationContext
+    }
+
+    private fun startMobileAds(appContext: Context) {
         val appId = ads.config.adMobAppId?.takeIf { it.isNotBlank() }
             ?: resolveManifestAdMobAppId(appContext)
         if (appId.isNullOrBlank()) {
@@ -64,21 +75,29 @@ object AhidoSdk {
                 "AhidoSdk",
                 "Missing AdMob App ID. Provide AhidoAds.Config(adMobAppId = ...) or com.google.android.gms.ads.APPLICATION_ID in AndroidManifest.xml."
             )
+            startup.finished()
             return
         }
 
-        isMobileAdsInitialized = true
         val requestConfiguration = RequestConfiguration.Builder()
             .setTestDeviceIds(ads.config.testDeviceIds)
             .build()
 
-        CoroutineScope(Dispatchers.IO).launch {
-            MobileAds.initialize(
-                appContext,
-                InitializationConfig.Builder(appId).build()
-            ) {
-                MobileAds.setRequestConfiguration(requestConfiguration)
-                android.util.Log.d("AhidoSdk", "Google Mobile Ads Next-Gen SDK initialized successfully.")
+        mainScope.launch(Dispatchers.IO) {
+            try {
+                MobileAds.initialize(
+                    appContext,
+                    InitializationConfig.Builder(appId).build()
+                ) {
+                    try {
+                        MobileAds.setRequestConfiguration(requestConfiguration)
+                    } finally {
+                        mainScope.launch { startup.finished() }
+                    }
+                }
+            } catch (error: Exception) {
+                mainScope.launch { startup.finished() }
+                android.util.Log.e("AhidoSdk", "Google Mobile Ads initialization failed.", error)
             }
         }
     }
@@ -102,16 +121,12 @@ object AhidoSdk {
         AhidoPreferenceUtils.init(appContext)
         isDebug = config.isDebug
         enableAds = config.enableAds
-        isAdsDisabled = AhidoPreferenceUtils.isAdsDisabled()
-        _isAdsDisabledFlow.value = isAdsDisabled
+        applicationContext = appContext
+        _isAdsDisabledFlow.value = AhidoPreferenceUtils.isAdsDisabled()
 
         ads = AhidoAds(config.adConfig)
 
-        if (consent.canRequestAds(appContext)) {
-            initializeMobileAds(appContext)
-        } else {
-            android.util.Log.d("AhidoSdk", "Delaying Google Mobile Ads initialization: UMP consent not yet granted.")
-        }
+        initializeMobileAds(appContext)
 
         // Auto-hide active ads during Picture-in-Picture
         if (appContext is Application) {
@@ -150,13 +165,15 @@ object AhidoSdk {
         isInitialized = true
     }
 
+    @Synchronized
     fun setAdsDisabled(disabled: Boolean) {
-        isAdsDisabled = disabled
         _isAdsDisabledFlow.value = disabled
         AhidoPreferenceUtils.setAdsDisabled(disabled)
         if (disabled && ::ads.isInitialized) {
             ads.hideAllActiveAds()
         }
+        // Billing may report an expired or refunded entitlement on a worker thread.
+        mainScope.launch { startup.refresh() }
     }
 
     fun disableAds() {
@@ -165,6 +182,8 @@ object AhidoSdk {
 
     fun release() {
         if (isInitialized) {
+            applicationContext = null
+            startup.refresh()
             if (::ads.isInitialized) {
                 ads.appOpen.stop()
                 ads.squeezeback.destroy()

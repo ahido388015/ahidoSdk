@@ -72,7 +72,7 @@ object AhidoIapTracker {
         productInfo: AhidoProductInfo? = null,
         placement: String? = null
     ) {
-        val productId = productInfo?.productId ?: purchase.products.firstOrNull() ?: "unknown"
+        val productId = productInfo?.productId ?: purchase.productIds.firstOrNull() ?: "unknown"
         val orderId = purchase.orderId ?: ""
 
         if (productInfo?.hasFreeTrial == true) {
