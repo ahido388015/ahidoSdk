@@ -18,6 +18,9 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 
+internal val Purchase.productIds: List<String>
+    get() = productsList.map { it.productId }
+
 class AhidoBilling(context: Context, val config: Config) : PurchasesUpdatedListener, DefaultLifecycleObserver {
 
     val tracker: AhidoIapTracker = AhidoIapTracker
@@ -165,7 +168,7 @@ class AhidoBilling(context: Context, val config: Config) : PurchasesUpdatedListe
             }
 
             for (purchase in allActive) {
-                val isConsumable = purchase.products.any { config.consumableProductIds.contains(it) }
+                val isConsumable = purchase.productIds.any { config.consumableProductIds.contains(it) }
                 if (isConsumable) {
                     consumePurchase(purchase.purchaseToken)
                 } else if (!purchase.isAcknowledged) {
@@ -177,7 +180,7 @@ class AhidoBilling(context: Context, val config: Config) : PurchasesUpdatedListe
                 }
             }
 
-            val activeIds = allActive.flatMap { it.products }.toSet()
+            val activeIds = allActive.flatMap { it.productIds }.toSet()
             _activeProductIds.value = activeIds
 
             val removeAdsIds = config.removeAdsProductIds
@@ -300,6 +303,9 @@ class AhidoBilling(context: Context, val config: Config) : PurchasesUpdatedListe
             .setProductDetailsParamsList(listOf(productParamsBuilder.build()))
 
         if (!oldPurchaseToken.isNullOrEmpty()) {
+            // The item-level replacement API requires an old product ID. Existing callers
+            // supply only a token and the legacy replacement mode, whose numeric values differ.
+            @Suppress("DEPRECATION")
             val updateParams = BillingFlowParams.SubscriptionUpdateParams.newBuilder()
                 .setOldPurchaseToken(oldPurchaseToken)
                 .setSubscriptionReplacementMode(replacementMode)
@@ -347,11 +353,12 @@ class AhidoBilling(context: Context, val config: Config) : PurchasesUpdatedListe
     private suspend fun handlePurchase(purchase: Purchase, launchContext: LaunchContext?) {
         when (purchase.purchaseState) {
             Purchase.PurchaseState.PENDING -> {
-                Log.d(TAG, "Purchase is pending: ${purchase.products}")
+                Log.d(TAG, "Purchase is pending: ${purchase.productIds}")
                 _purchaseEvents.emit(PurchaseResult.Pending(purchase))
             }
             Purchase.PurchaseState.PURCHASED -> {
-                val isConsumable = purchase.products.any { config.consumableProductIds.contains(it) }
+                val productIds = purchase.productIds
+                val isConsumable = productIds.any { config.consumableProductIds.contains(it) }
                 val finalizeResult: BillingResult? = when {
                     isConsumable -> consumePurchase(purchase.purchaseToken)
                     !purchase.isAcknowledged -> acknowledgePurchaseAsync(
@@ -366,7 +373,7 @@ class AhidoBilling(context: Context, val config: Config) : PurchasesUpdatedListe
                     Log.e(TAG, "Failed to finalize purchase: ${finalizeResult.debugMessage}")
                     if (config.autoTrackEvents) {
                         AhidoIapTracker.trackIapFailed(
-                            productId = purchase.products.firstOrNull(),
+                            productId = productIds.firstOrNull(),
                             responseCode = finalizeResult.responseCode,
                             debugMessage = finalizeResult.debugMessage,
                             placement = launchContext?.placement
@@ -379,11 +386,11 @@ class AhidoBilling(context: Context, val config: Config) : PurchasesUpdatedListe
                 }
 
                 if (!isConsumable) {
-                    _activeProductIds.value = _activeProductIds.value + purchase.products
-                    checkAndDisableAdsForPurchase(purchase)
+                    _activeProductIds.update { it + productIds }
+                    checkAndDisableAdsForPurchase(productIds)
                 }
 
-                val productId = purchase.products.firstOrNull()
+                val productId = productIds.firstOrNull()
                 val offerToken = if (launchContext?.productId == productId) launchContext?.offerToken else null
                 val productInfo = productId?.let { productDetailsCache[it]?.toAhidoProductInfo(offerToken) }
                 val isTrial = productInfo?.hasFreeTrial == true
@@ -401,9 +408,9 @@ class AhidoBilling(context: Context, val config: Config) : PurchasesUpdatedListe
         }
     }
 
-    private fun checkAndDisableAdsForPurchase(purchase: Purchase) {
+    private fun checkAndDisableAdsForPurchase(productIds: List<String>) {
         val removeAdsIds = config.removeAdsProductIds
-        if (removeAdsIds.isNotEmpty() && purchase.products.any { removeAdsIds.contains(it) }) {
+        if (removeAdsIds.isNotEmpty() && productIds.any { removeAdsIds.contains(it) }) {
             Log.d(TAG, "Purchased 'Remove Ads' product. Disabling ads automatically.")
             AhidoSdk.setAdsDisabled(true)
         }
