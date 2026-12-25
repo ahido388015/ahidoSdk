@@ -85,7 +85,7 @@ afterEvaluate {
             register<MavenPublication>("release") {
                 groupId = "com.github.ahido388015.ahidoSdk"
                 artifactId = "ahidosdk"
-                version = System.getenv("VERSION") ?: "1.0.0"
+                version = System.getenv("VERSION")?.takeIf { it.isNotBlank() } ?: "1.2"
 
                 from(components["release"])
             }
