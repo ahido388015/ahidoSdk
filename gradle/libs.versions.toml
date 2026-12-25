@@ -1,6 +1,6 @@
 [versions]
-agp = "8.2.2"
-kotlin = "1.9.22"
+agp = "8.13.2"
+kotlin = "2.3.20"
 coreKtx = "1.12.0"
 appcompat = "1.6.1"
 adsMobileSdk = "1.7.0"
@@ -42,4 +42,5 @@ androidx-activity-compose = { group = "androidx.activity", name = "activity-comp
 android-application = { id = "com.android.application", version.ref = "agp" }
 android-library = { id = "com.android.library", version.ref = "agp" }
 kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
+kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 maven-publish-helper = { id = "com.vanniktech.maven.publish", version.ref = "mavenPublish" }
