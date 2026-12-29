@@ -4,6 +4,10 @@
 
 All-in-one Android SDK for Google Mobile Ads Next-Gen SDK (including Squeezeback Beta), UMP Consent, Play Billing, and Analytics.
 
+## AdMob Mediation
+
+The source tree includes AppLovin, Liftoff Monetize (Vungle), Pangle, DT Exchange, Meta Audience Network, Mintegral and Unity Ads. See [Hướng dẫn bidding, waterfall và hybrid](MEDIATION.md) for adapter versions, AdMob mappings, Kotlin examples and testing. The published 1.2 example below predates this change. Use the local module or a release built from this revision for mediation.
+
 > **Requirements:** `minSdk = 28`, `compileSdk = 36`. The sample app targets API 36. The project uses AGP 8.13.2, Gradle 8.13, Kotlin 2.3.20 and JVM target 17.
 
 Version 1.2 migrates from Google Mobile Ads 23 to GMA Next-Gen 1.7.0 and includes UMP 4.0.0, Play Billing 9.2.1 and Firebase Analytics 24.0.0. When upgrading from 1.1, remove direct dependencies on `play-services-ads` and `play-services-ads-lite` and update ad type imports to `com.google.android.libraries.ads.mobile.sdk`.
@@ -16,6 +20,12 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        maven("https://artifact.bytedance.com/repository/pangle/") {
+            content { includeGroup("com.pangle.global") }
+        }
+        maven("https://dl-maven-android.mintegral.com/repository/mbridge_android_sdk_oversea") {
+            content { includeGroupByRegex("com[.]mbridge[.].*") }
+        }
         maven { url = uri("https://jitpack.io") }
     }
 }
@@ -23,8 +33,15 @@ dependencyResolutionManagement {
 
 `app/build.gradle.kts`
 ```kotlin
+configurations.configureEach {
+    exclude(group = "com.google.android.gms", module = "play-services-ads")
+    exclude(group = "com.google.android.gms", module = "play-services-ads-lite")
+}
+
 dependencies {
-    implementation("com.github.ahido388015:ahidoSdk:1.2")
+    implementation(project(":ahidosdk")) // in this checkout
+    // Previous published version without the bundled mediation adapters:
+    // implementation("com.github.ahido388015:ahidoSdk:1.2")
 }
 ```
 

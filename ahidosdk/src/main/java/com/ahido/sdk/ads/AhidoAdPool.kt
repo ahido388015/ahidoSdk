@@ -22,7 +22,7 @@ data class CachedAd(
     val loadedTimeMs: Long
 )
 
-/** Thread-safe preloaded ad cache with 4-hour AdMob expiration and FIFO fallback. */
+/** FIFO within a unit. Different units can use different mediation groups or rewards. */
 object AhidoAdPool {
     private const val AD_EXPIRATION_TIME_MS = 4 * 60 * 60 * 1000L
     private val pools = ConcurrentHashMap<AdType, MutableList<CachedAd>>()
@@ -45,9 +45,6 @@ object AhidoAdPool {
             if (exactMatch != null) {
                 pool.remove(exactMatch)
                 return exactMatch.adObject
-            }
-            if (pool.isNotEmpty()) {
-                return pool.removeAt(0).adObject
             }
         }
         return null

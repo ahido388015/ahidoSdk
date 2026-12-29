@@ -3,6 +3,7 @@ package com.ahido.sdk.ads
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
@@ -32,6 +33,13 @@ fun AhidoBannerAd(
         return
     }
 
+    key(adUnitId, adSize, collapsibleType) {
+        BannerView(adUnitId, modifier, adSize, collapsibleType)
+    }
+}
+
+@Composable
+private fun BannerView(adUnitId: String, modifier: Modifier, adSize: AdSize, collapsibleType: String?) {
     AndroidView(
         modifier = modifier,
         factory = { ctx ->
@@ -47,6 +55,7 @@ fun AhidoBannerAd(
                     requestBuilder.build(),
                     object : AdLoadCallback<BannerAd> {
                         override fun onAdLoaded(ad: BannerAd) {
+                            AhidoSdk.ads.reporter.record(adUnitId, "Banner", ad.getResponseInfo())
                             ad.adEventCallback = object : BannerAdEventCallback {
                                 override fun onAdPaid(value: AdValue) {
                                     AhidoLogEventManager.logPaidAdImpression(
@@ -61,6 +70,7 @@ fun AhidoBannerAd(
                         }
 
                         override fun onAdFailedToLoad(adError: LoadAdError) {
+                            AhidoSdk.ads.reporter.failed(adUnitId, "Banner", adError)
                             android.util.Log.e("AhidoBannerAd", "Error loading Banner: ${adError.message}")
                         }
                     }

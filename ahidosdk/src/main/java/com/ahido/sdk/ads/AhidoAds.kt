@@ -12,7 +12,6 @@ import com.ahido.sdk.R
 import com.ahido.sdk.databinding.AhidoDefaultNativeAdBinding
 import com.ahido.sdk.event.AhidoLogEventManager
 import com.google.android.gms.ads.mediation.admob.AdMobAdapter
-import com.google.android.libraries.ads.mobile.sdk.MobileAds
 import com.google.android.libraries.ads.mobile.sdk.appopen.AppOpenAd
 import com.google.android.libraries.ads.mobile.sdk.appopen.AppOpenAdEventCallback
 import com.google.android.libraries.ads.mobile.sdk.banner.AdSize
@@ -41,6 +40,10 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 
 class AhidoAds(val config: Config) {
+
+    internal val reporter = MediationReporter()
+    /** Live load diagnostics. Cache hits do not start new auctions or emit reports. */
+    val mediationReports = reporter.reports
 
     val appOpen: AhidoAppOpenAdManager = AhidoAppOpenAdManager()
     val squeezeback: AhidoSqueezebackManager = AhidoSqueezebackManager()
@@ -176,7 +179,7 @@ class AhidoAds(val config: Config) {
     private fun canRequestAds(context: Context): Boolean {
         return !AhidoSdk.isAdsDisabled &&
             AhidoConsentManager.canRequestAds(context) &&
-            MobileAds.isInitialized
+            AhidoSdk.mobileAdsReady.value
     }
 
     suspend fun loadInterstitial(context: Context, adUnitId: String): Boolean {
@@ -188,6 +191,7 @@ class AhidoAds(val config: Config) {
             val adRequest = AdRequest.Builder(adUnitId).build()
             InterstitialAd.load(adRequest, object : AdLoadCallback<InterstitialAd> {
                 override fun onAdFailedToLoad(adError: LoadAdError) {
+                    reporter.failed(adUnitId, "Interstitial", adError)
                     Log.e("AhidoAds", "Error loading Interstitial: ${adError.message}")
                     if (continuation.isActive) {
                         continuation.resume(false)
@@ -195,6 +199,7 @@ class AhidoAds(val config: Config) {
                 }
 
                 override fun onAdLoaded(ad: InterstitialAd) {
+                    reporter.record(adUnitId, "Interstitial", ad.getResponseInfo())
                     AhidoAdPool.putAd(AdType.INTERSTITIAL, adUnitId, ad)
                     Log.d("AhidoAds", "Interstitial loaded successfully")
                     if (continuation.isActive) {
@@ -287,13 +292,7 @@ class AhidoAds(val config: Config) {
         } else if (AhidoAdPool.hasAd(AdType.INTERSTITIAL, lowAdUnitId)) {
             showInterstitial(activity, lowAdUnitId, onAdDismissed)
         } else {
-            val fallbackAd = AhidoAdPool.getAnyAd(AdType.INTERSTITIAL) as? InterstitialAd
-            if (fallbackAd != null) {
-                showInterstitialDirect(activity, fallbackAd, onAdDismissed)
-            } else {
-                Log.w("AhidoAds", "Neither high floor ($highAdUnitId) nor low floor ($lowAdUnitId) nor any generic Interstitial Ad is ready yet.")
-                onAdDismissed?.invoke()
-            }
+            onAdDismissed?.invoke()
         }
     }
 
@@ -313,8 +312,7 @@ class AhidoAds(val config: Config) {
         }
 
         if (AhidoAdPool.hasAd(AdType.INTERSTITIAL, highAdUnitId) ||
-            AhidoAdPool.hasAd(AdType.INTERSTITIAL, lowAdUnitId) ||
-            AhidoAdPool.hasAdOfAnyId(AdType.INTERSTITIAL)
+            AhidoAdPool.hasAd(AdType.INTERSTITIAL, lowAdUnitId)
         ) {
             Log.d("AhidoAds", "Ad pool has cached Interstitial. Showing instantly.")
             showInterstitial2F(activity, highAdUnitId, lowAdUnitId, onAdDismissed)
@@ -363,7 +361,7 @@ class AhidoAds(val config: Config) {
             return
         }
 
-        if (AhidoAdPool.hasAd(AdType.INTERSTITIAL, adUnitId) || AhidoAdPool.hasAdOfAnyId(AdType.INTERSTITIAL)) {
+        if (AhidoAdPool.hasAd(AdType.INTERSTITIAL, adUnitId)) {
             Log.d("AhidoAds", "Ad pool has cached Interstitial. Showing instantly.")
             showInterstitial(activity, adUnitId, onAdDismissed)
             return
@@ -406,6 +404,7 @@ class AhidoAds(val config: Config) {
             val adRequest = AdRequest.Builder(adUnitId).build()
             RewardedAd.load(adRequest, object : AdLoadCallback<RewardedAd> {
                 override fun onAdFailedToLoad(adError: LoadAdError) {
+                    reporter.failed(adUnitId, "Rewarded", adError)
                     Log.e("AhidoAds", "Error loading Rewarded: ${adError.message}")
                     if (continuation.isActive) {
                         continuation.resume(false)
@@ -413,6 +412,7 @@ class AhidoAds(val config: Config) {
                 }
 
                 override fun onAdLoaded(ad: RewardedAd) {
+                    reporter.record(adUnitId, "Rewarded", ad.getResponseInfo())
                     AhidoAdPool.putAd(AdType.REWARDED, adUnitId, ad)
                     Log.d("AhidoAds", "Rewarded loaded successfully")
                     if (continuation.isActive) {
@@ -502,13 +502,7 @@ class AhidoAds(val config: Config) {
         } else if (AhidoAdPool.hasAd(AdType.REWARDED, lowAdUnitId)) {
             showRewarded(activity, lowAdUnitId, onUserEarnedReward, onAdDismissed)
         } else {
-            val fallbackAd = AhidoAdPool.getAnyAd(AdType.REWARDED) as? RewardedAd
-            if (fallbackAd != null) {
-                showRewardedDirect(activity, fallbackAd, onUserEarnedReward, onAdDismissed)
-            } else {
-                Log.w("AhidoAds", "Neither high floor ($highAdUnitId) nor low floor ($lowAdUnitId) nor any generic Rewarded Ad is ready yet.")
-                onAdDismissed?.invoke()
-            }
+            onAdDismissed?.invoke()
         }
     }
 
@@ -529,8 +523,7 @@ class AhidoAds(val config: Config) {
         }
 
         if (AhidoAdPool.hasAd(AdType.REWARDED, highAdUnitId) ||
-            AhidoAdPool.hasAd(AdType.REWARDED, lowAdUnitId) ||
-            AhidoAdPool.hasAdOfAnyId(AdType.REWARDED)
+            AhidoAdPool.hasAd(AdType.REWARDED, lowAdUnitId)
         ) {
             Log.d("AhidoAds", "Ad pool has cached Rewarded. Showing instantly.")
             showRewarded2F(activity, highAdUnitId, lowAdUnitId, onUserEarnedReward, onAdDismissed)
@@ -580,7 +573,7 @@ class AhidoAds(val config: Config) {
             return
         }
 
-        if (AhidoAdPool.hasAd(AdType.REWARDED, adUnitId) || AhidoAdPool.hasAdOfAnyId(AdType.REWARDED)) {
+        if (AhidoAdPool.hasAd(AdType.REWARDED, adUnitId)) {
             Log.d("AhidoAds", "Ad pool has cached Rewarded. Showing instantly.")
             showRewarded(activity, adUnitId, onUserEarnedReward, onAdDismissed)
             return
@@ -625,11 +618,13 @@ class AhidoAds(val config: Config) {
                 adRequest,
                 object : AdLoadCallback<AppOpenAd> {
                     override fun onAdLoaded(ad: AppOpenAd) {
+                        reporter.record(adUnitId, "AppOpen", ad.getResponseInfo())
                         AhidoAdPool.putAd(AdType.APP_OPEN, adUnitId, ad)
                         if (continuation.isActive) continuation.resume(true)
                     }
 
                     override fun onAdFailedToLoad(adError: LoadAdError) {
+                        reporter.failed(adUnitId, "AppOpen", adError)
                         Log.e("AhidoAds", "Error loading App Open: ${adError.message}")
                         if (continuation.isActive) continuation.resume(false)
                     }
@@ -693,7 +688,7 @@ class AhidoAds(val config: Config) {
             return
         }
 
-        if (AhidoAdPool.hasAd(AdType.APP_OPEN, adUnitId) || AhidoAdPool.hasAdOfAnyId(AdType.APP_OPEN)) {
+        if (AhidoAdPool.hasAd(AdType.APP_OPEN, adUnitId)) {
             Log.d("AhidoAds", "Ad pool has cached App Open. Showing instantly.")
             showAppOpen(activity, adUnitId, onAdDismissed)
             return
@@ -792,6 +787,7 @@ class AhidoAds(val config: Config) {
             requestBuilder.build(),
             object : AdLoadCallback<BannerAd> {
                 override fun onAdLoaded(ad: BannerAd) {
+                    reporter.record(adUnitId, "Banner", ad.getResponseInfo())
                     ad.adEventCallback = object : BannerAdEventCallback {
                         override fun onAdPaid(value: AdValue) {
                             AhidoLogEventManager.logPaidAdImpression(
@@ -806,6 +802,7 @@ class AhidoAds(val config: Config) {
                 }
 
                 override fun onAdFailedToLoad(adError: LoadAdError) {
+                    reporter.failed(adUnitId, "Banner", adError)
                     Log.e("AhidoAds", "Error loading Banner: ${adError.message}")
                 }
             }
@@ -835,6 +832,7 @@ class AhidoAds(val config: Config) {
                 request,
                 object : NativeAdLoaderCallback {
                     override fun onNativeAdLoaded(nativeAd: NativeAd) {
+                        reporter.record(adUnitId, "Native", nativeAd.getResponseInfo())
                         nativeAd.adEventCallback = object : NativeAdEventCallback {
                             override fun onAdPaid(value: AdValue) {
                                 AhidoLogEventManager.logPaidAdImpression(
@@ -854,6 +852,7 @@ class AhidoAds(val config: Config) {
                     }
 
                     override fun onAdFailedToLoad(adError: LoadAdError) {
+                        reporter.failed(adUnitId, "Native", adError)
                         Log.e("AhidoAds", "Error loading Native Ad: ${adError.message}")
                         if (continuation.isActive) {
                             continuation.resume(null)
@@ -885,6 +884,7 @@ class AhidoAds(val config: Config) {
             request,
             object : NativeAdLoaderCallback {
                 override fun onNativeAdLoaded(nativeAd: NativeAd) {
+                    reporter.record(adUnitId, "Native", nativeAd.getResponseInfo())
                     nativeAd.adEventCallback = object : NativeAdEventCallback {
                         override fun onAdPaid(value: AdValue) {
                             AhidoLogEventManager.logPaidAdImpression(
@@ -901,6 +901,7 @@ class AhidoAds(val config: Config) {
                 }
 
                 override fun onAdFailedToLoad(adError: LoadAdError) {
+                    reporter.failed(adUnitId, "Native", adError)
                     Log.e("AhidoAds", "Error preloading Native Ad: ${adError.message}")
                     onLoaded?.invoke(false)
                 }
