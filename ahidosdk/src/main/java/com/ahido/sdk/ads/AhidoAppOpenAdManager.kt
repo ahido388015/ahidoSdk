@@ -91,7 +91,7 @@ class AhidoAppOpenAdManager : Application.ActivityLifecycleCallbacks, DefaultLif
         val unitId = adUnitId ?: return
         if (isLoadingAd || isAdAvailable()) return
         if (AhidoSdk.isAdsDisabled || !AhidoConsentManager.canRequestAds(app) ||
-            !com.google.android.libraries.ads.mobile.sdk.MobileAds.isInitialized
+            !AhidoSdk.mobileAdsReady.value
         ) {
             Log.d(TAG, "Ads disabled, consent not granted, or MobileAds not initialized yet. Skipping App Open load.")
             return
@@ -102,12 +102,14 @@ class AhidoAppOpenAdManager : Application.ActivityLifecycleCallbacks, DefaultLif
             adRequest,
             object : AdLoadCallback<AppOpenAd> {
                 override fun onAdLoaded(ad: AppOpenAd) {
+                    AhidoSdk.ads.reporter.record(unitId, "AppOpen", ad.getResponseInfo())
                     AhidoAdPool.putAd(AdType.APP_OPEN, unitId, ad)
                     isLoadingAd = false
                     Log.d(TAG, "App Open Ad loaded.")
                 }
 
                 override fun onAdFailedToLoad(adError: LoadAdError) {
+                    AhidoSdk.ads.reporter.failed(unitId, "AppOpen", adError)
                     isLoadingAd = false
                     Log.e(TAG, "App Open Ad failed to load: ${adError.message}")
                 }

@@ -19,6 +19,7 @@ import com.ahido.sdk.AhidoSdk
 import com.ahido.sdk.ads.AhidoBannerAd
 import com.ahido.sdk.ads.AhidoNativeAd
 import com.ahido.sdk.ads.AhidoSqueezebackManager
+import com.google.android.libraries.ads.mobile.sdk.MobileAds
 import com.google.android.libraries.ads.mobile.sdk.banner.AdSize
 import com.google.android.libraries.ads.mobile.sdk.nativead.NativeAd
 import kotlinx.coroutines.launch
@@ -64,6 +65,7 @@ class MainActivity : ComponentActivity() {
     ) {
         val context = LocalContext.current
         val adsDisabled by AhidoSdk.isAdsDisabledFlow.collectAsState()
+        val lastLoad by AhidoSdk.ads.mediationReports.collectAsState(initial = null)
         var showStandardBanner by remember { mutableStateOf(false) }
         var showCollapsibleBanner by remember { mutableStateOf(false) }
         var composeNativeAd by remember { mutableStateOf<NativeAd?>(null) }
@@ -265,6 +267,19 @@ class MainActivity : ComponentActivity() {
                     Text("AhidoSDK Ads Test", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Spacer(modifier = Modifier.height(4.dp))
                     Text("Status: $status", style = MaterialTheme.typography.bodySmall)
+                    lastLoad?.let { report ->
+                        val result = report.errorCode ?: report.loadedSource ?: "Loaded"
+                        Text("Last load: ${report.format} · $result", style = MaterialTheme.typography.bodySmall)
+                    }
+                    TextButton(onClick = {
+                        if (MobileAds.isInitialized) {
+                            MobileAds.openAdInspector { error ->
+                                onStatusChange(error?.message ?: "Ad Inspector closed")
+                            }
+                        } else {
+                            onStatusChange("Waiting for Mobile Ads initialization")
+                        }
+                    }) { Text("Open Ad Inspector") }
                 }
             }
 
@@ -281,6 +296,19 @@ class MainActivity : ComponentActivity() {
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                TestAdIds.mediatedInterstitial?.let { placement ->
+                    items(placement.configuredModes) { mode ->
+                        OutlinedButton(
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = {
+                                onStatusChange("Loading $mode")
+                                AhidoSdk.ads.loadAndShowInterstitial(
+                                    this@MainActivity, placement.adUnitId(mode)
+                                ) { onStatusChange("$mode finished") }
+                            }
+                        ) { Text("Interstitial · $mode") }
+                    }
+                }
                 items(itemsList, key = { it.title }) { item ->
                     OutlinedCard(
                         onClick = item.onClick,

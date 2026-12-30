@@ -88,9 +88,17 @@ object AhidoSdk {
                 MobileAds.initialize(
                     appContext,
                     InitializationConfig.Builder(appId).build()
-                ) {
+                ) { status ->
                     try {
                         MobileAds.setRequestConfiguration(requestConfiguration)
+                        if (isDebug) {
+                            for ((adapter, state) in status.adapterStatusMap) {
+                                android.util.Log.d(
+                                    "AhidoMediation",
+                                    "$adapter ${state.initializationState} (${state.latency} ms)"
+                                )
+                            }
+                        }
                     } finally {
                         mainScope.launch { startup.finished() }
                     }

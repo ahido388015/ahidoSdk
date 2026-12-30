@@ -59,6 +59,18 @@ dependencies {
     implementation(libs.compose.material3)
 
     api(libs.ads.mobile.sdk)
+    // Keep exclusions on each published dependency too (including the Maven POM).
+    listOf(
+        libs.mediation.applovin, libs.mediation.vungle, libs.mediation.pangle,
+        libs.mediation.fyber, libs.mediation.facebook, libs.mediation.mintegral,
+        libs.mediation.unity
+    ).forEach { adapter ->
+        implementation(adapter) {
+            exclude(group = "com.google.android.gms", module = "play-services-ads")
+            exclude(group = "com.google.android.gms", module = "play-services-ads-lite")
+        }
+    }
+    implementation(libs.unity.ads)
     api(libs.user.messaging.platform)
     api(libs.play.billing)
 
